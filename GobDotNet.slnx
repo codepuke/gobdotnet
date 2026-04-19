@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="GobDotNet.Benchmarks/GobDotNet.Benchmarks.csproj" />
+  <Project Path="GobDotNet.SourceGenerators/GobDotNet.SourceGenerators.csproj" />
+  <Project Path="GobDotNet.Tests/GobDotNet.Tests.csproj" />
+  <Project Path="GobDotNet/GobDotNet.csproj" />
+</Solution>

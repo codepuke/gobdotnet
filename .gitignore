@@ -1,0 +1,82 @@
+# ── Build outputs ──────────────────────────────────────────────────────────────
+[Bb]in/
+[Oo]bj/
+publish/
+out/
+
+# ── NuGet ──────────────────────────────────────────────────────────────────────
+*.nupkg
+*.snupkg
+.nuget/
+packages/
+# Restore lock file is intentionally committed when present; leave it unignored.
+
+# ── Test results & coverage ────────────────────────────────────────────────────
+TestResults/
+*.coverage
+*.coveragexml
+*.cobertura.xml
+coverage-report*/
+# Benchmark run artifacts (transient HTML/CSV dumps from BenchmarkDotNet runner).
+# GobDotNet.Benchmarks/results/ is intentionally committed — do NOT add it here.
+BenchmarkDotNet.Artifacts/
+
+# ── Visual Studio ──────────────────────────────────────────────────────────────
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.userprefs
+*.dbmdl
+*.dbproj.schemaview
+*.pfx
+*.publishsettings
+ServiceFabricBackup/
+.localhistory/
+
+# ── JetBrains Rider / ReSharper ────────────────────────────────────────────────
+.idea/
+_ReSharper*/
+*.DotSettings.user
+*.resharper
+
+# ── VS Code ────────────────────────────────────────────────────────────────────
+# Intentionally NOT ignoring .vscode/ — launch.json and tasks.json are useful
+# to share. Add project-specific overrides in .vscode/.gitignore if needed.
+
+# ── macOS ──────────────────────────────────────────────────────────────────────
+.DS_Store
+.DS_Store?
+._*
+.AppleDouble
+.LSOverride
+.Spotlight-V100
+.Trashes
+.fseventsd
+.TemporaryItems
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+.AppleDB
+.AppleDesktop
+Network Trash Folder
+Temporary Items
+
+# ── Windows ────────────────────────────────────────────────────────────────────
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+[Dd]esktop.ini
+$RECYCLE.BIN/
+*.cab
+*.msi
+*.msix
+*.msm
+*.msp
+*.lnk
+
+# ── Logs & temporaries ─────────────────────────────────────────────────────────
+*.log
+*.tmp
+*.temp

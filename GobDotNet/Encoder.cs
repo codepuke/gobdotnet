@@ -1,0 +1,570 @@
+using System.Collections;
+using System.Numerics;
+using System.Reflection;
+
+namespace GobDotNet;
+
+internal record CollectionKey(string Kind, int Elem, int Key = 0, int Len = 0);
+
+public sealed class GobEncoder
+{
+    private readonly GobWriter _writer;
+    private readonly Dictionary<string, int> _schemaRegistry = new();
+    private readonly HashSet<string> _topLevelSchemas = new();  // schemas with emitted top-level type defs
+    private readonly HashSet<string> _inlineSchemas = new();    // schemas used as interface concrete types
+    private readonly Dictionary<CollectionKey, int> _collectionRegistry = new();
+    private readonly Dictionary<string, int> _marshalerRegistry = new();
+    private readonly Dictionary<string, (string GoName, GobSchema Schema)> _interfaceRegistry = new();
+    private readonly Dictionary<string, IGobCodec> _codecs;
+    private int _nextId = BootstrapTypeIds.FirstUserId;
+    private readonly object _lock = new();
+
+    public GobEncoder(Stream stream, IReadOnlyDictionary<string, IGobCodec>? codecs = null)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        _writer = new GobWriter(stream);
+        _codecs = codecs != null ? new Dictionary<string, IGobCodec>(codecs) : [];
+    }
+
+    public void Encode<T>(T value)
+    {
+        lock (_lock) EncodeTopLevel(value, typeof(T));
+    }
+
+    public void Encode(IDictionary<string, object?> value, GobSchema schema)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(schema);
+        lock (_lock) EncodeStructValue(schema, name => value.TryGetValue(name, out var v) ? v : null);
+    }
+
+    public void Register(string goName, GobSchema schema)
+    {
+        ArgumentNullException.ThrowIfNull(goName);
+        ArgumentNullException.ThrowIfNull(schema);
+        lock (_lock) _interfaceRegistry[goName] = (goName, schema);
+    }
+
+    public void RegisterCodec<T>(string typeName, IGobCodec<T> codec)
+    {
+        ArgumentNullException.ThrowIfNull(typeName);
+        ArgumentNullException.ThrowIfNull(codec);
+        lock (_lock) _codecs[typeName] = codec;
+    }
+
+    // ── Top-level dispatch ────────────────────────────────────────────────────
+
+    private void EncodeTopLevel(object? value, Type declaredType)
+    {
+        // Scalars — emit bootstrap type message with singleton wrapper.
+        int? bsId = GetBootstrapTypeIdForCSharpType(declaredType);
+        if (bsId.HasValue)
+        {
+            EmitScalarMessage(bsId.Value, value);
+            return;
+        }
+
+        // GobObject carries its schema.
+        if (value is GobObject go)
+        {
+            EncodeStructValue(go.Schema, name => go.TryGetValue(name, out var v) ? v : null);
+            return;
+        }
+
+        // [GobStruct] POCO.
+        var structAttr = declaredType.GetCustomAttribute<GobStructAttribute>();
+        if (structAttr != null)
+        {
+            var schema = GobSchema.For(declaredType);
+            EncodeStructValue(schema, name => declaredType.GetProperty(name)?.GetValue(value));
+            return;
+        }
+
+        // Codec/marshaler types (DateTimeOffset, Guid, etc.)
+        GobFieldType? mft = null;
+        try { mft = GobFieldTypeHelper.FromCSharpType(declaredType); } catch { }
+        if (mft is MarshalerFieldType mf)
+        {
+            EncodeMarshalerTopLevel(mf, value);
+            return;
+        }
+
+        // Collections.
+        if (TryEncodeTopLevelCollection(value, declaredType)) return;
+
+        throw new GobEncodeException($"Cannot encode type {declaredType.FullName} as top-level gob value.");
+    }
+
+    private bool TryEncodeTopLevelCollection(object? value, Type declaredType)
+    {
+        GobFieldType? ft = null;
+        try { ft = GobFieldTypeHelper.FromCSharpType(declaredType); }
+        catch { return false; }
+
+        if (ft is SliceType sl)
+        {
+            int typeId = EnsureSliceTypeDef(sl);
+            using var bodyMs = new MemoryStream();
+            var bw = new GobWriter(bodyMs);
+            bw.WriteUInt(0); // singleton wrapper
+            EncodeSliceElements(sl.Elem, value, bw, null);
+            EmitValueMessage(typeId, bodyMs.ToArray());
+            return true;
+        }
+        if (ft is ArrayType ar)
+        {
+            int typeId = EnsureArrayTypeDef(ar);
+            using var bodyMs = new MemoryStream();
+            var bw = new GobWriter(bodyMs);
+            bw.WriteUInt(0); // singleton wrapper
+            EncodeArrayElements(ar.Elem, value, bw, null);
+            EmitValueMessage(typeId, bodyMs.ToArray());
+            return true;
+        }
+        if (ft is MapType m)
+        {
+            int typeId = EnsureMapTypeDef(m);
+            using var bodyMs = new MemoryStream();
+            var bw = new GobWriter(bodyMs);
+            bw.WriteUInt(0); // singleton wrapper
+            EncodeMapElements(m, value, bw, null);
+            EmitValueMessage(typeId, bodyMs.ToArray());
+            return true;
+        }
+        return false;
+    }
+
+    private void EncodeMarshalerTopLevel(MarshalerFieldType mf, object? value)
+    {
+        int typeId = EnsureMarshalerTypeDef(mf.GoTypeName, mf.MarshalerKind);
+        if (!_codecs.TryGetValue(mf.GoTypeName, out var codec) || codec is not ICodecObjectEncoder enc)
+            throw new GobEncodeException($"No encoder codec registered for marshaler type '{mf.GoTypeName}'. " +
+                $"Pass {nameof(DefaultCodecs)}.{nameof(DefaultCodecs.All)} to the encoder constructor.");
+        byte[] data = enc.EncodeObject(value!);
+        using var ms = new MemoryStream();
+        var w = new GobWriter(ms);
+        w.WriteUInt(0); // singleton wrapper (same as other non-struct top-level values)
+        w.WriteBytes(data);
+        EmitValueMessage(typeId, ms.ToArray());
+    }
+
+    // ── Struct encoding ───────────────────────────────────────────────────────
+
+    private void EncodeStructValue(GobSchema schema, Func<string, object?> getField)
+    {
+        int typeId = EnsureStructTypeDef(schema);
+
+        var deferreds = new List<(int TypeId, byte[] Payload)>();
+        using var bodyMs = new MemoryStream();
+        var bodyWriter = new GobWriter(bodyMs);
+        EncodeStructPayload(schema, getField, bodyWriter, deferreds);
+
+        EmitValueMessage(typeId, bodyMs.ToArray());
+
+        foreach (var (dtid, dpayload) in deferreds)
+            EmitDeferredInterfaceMessage(dtid, dpayload);
+    }
+
+    private void EncodeStructPayload(GobSchema schema, Func<string, object?> getField,
+        GobWriter writer, List<(int TypeId, byte[] Payload)> deferreds)
+    {
+        int prevFieldIndex = -1;
+        for (int i = 0; i < schema.Fields.Count; i++)
+        {
+            var (name, fieldType) = schema.Fields[i];
+            object? value = getField(name);
+
+            if (IsZeroValue(fieldType, value)) continue;
+
+            int delta = i - prevFieldIndex;
+            writer.WriteUInt((ulong)delta);
+
+            if (fieldType is PrimitiveType { BootstrapId: BootstrapTypeIds.Interface })
+            {
+                // Returns true when deferred (body ends here, no terminator).
+                if (EncodeInterfaceField(value!, writer, deferreds))
+                    return;
+                prevFieldIndex = i;
+            }
+            else
+            {
+                EncodeFieldValue(fieldType, value, writer, deferreds);
+                prevFieldIndex = i;
+            }
+        }
+        writer.WriteUInt(0); // struct terminator
+    }
+
+    private void EncodeFieldValue(GobFieldType ft, object? value, GobWriter writer,
+        List<(int TypeId, byte[] Payload)>? deferreds)
+    {
+        if (ft is PrimitiveType p)
+        {
+            switch (p.BootstrapId)
+            {
+                case BootstrapTypeIds.Int:     writer.WriteInt(Convert.ToInt64(value)); break;
+                case BootstrapTypeIds.UInt:    writer.WriteUInt(Convert.ToUInt64(value)); break;
+                case BootstrapTypeIds.Bool:    writer.WriteBool((bool)value!); break;
+                case BootstrapTypeIds.Float:   writer.WriteFloat(Convert.ToDouble(value)); break;
+                case BootstrapTypeIds.Complex: writer.WriteComplex((Complex)value!); break;
+                case BootstrapTypeIds.String:  writer.WriteString((string)(value ?? "")); break;
+                case BootstrapTypeIds.Bytes:   writer.WriteBytes((byte[])(value ?? Array.Empty<byte>())); break;
+                case BootstrapTypeIds.Interface:
+                    // Nil interface: not reached here (filtered by IsZeroValue).
+                    // Non-nil: deferred — handled in EncodeStructPayload directly.
+                    break;
+            }
+            return;
+        }
+
+        if (ft is ISemanticGobFieldType semantic)
+        {
+            semantic.WriteValue(writer, value);
+            return;
+        }
+
+        if (ft is MarshalerFieldType mf)
+        {
+            if (!_codecs.TryGetValue(mf.GoTypeName, out var codec) || codec is not ICodecObjectEncoder enc)
+                throw new GobEncodeException($"No encoder codec registered for marshaler type '{mf.GoTypeName}'. " +
+                    $"Pass {nameof(DefaultCodecs)}.{nameof(DefaultCodecs.All)} to the encoder constructor.");
+            writer.WriteBytes(enc.EncodeObject(value!));
+            return;
+        }
+
+        if (ft is StructType st)
+        {
+            var getter = MakeFieldGetter(value);
+            EncodeStructPayload(st.Schema, getter, writer, deferreds ?? []);
+            return;
+        }
+
+        if (ft is SliceType sl)
+        {
+            EncodeSliceElements(sl.Elem, value, writer, deferreds);
+            return;
+        }
+
+        if (ft is ArrayType ar)
+        {
+            EncodeArrayElements(ar.Elem, value, writer, deferreds);
+            return;
+        }
+
+        if (ft is MapType m)
+        {
+            EncodeMapElements(m, value, writer, deferreds);
+            return;
+        }
+
+        throw new GobEncodeException($"Cannot encode field type {ft.GetType().Name}.");
+    }
+
+    // ── Collections ───────────────────────────────────────────────────────────
+
+    private void EncodeSliceElements(GobFieldType elemType, object? value,
+        GobWriter writer, List<(int, byte[])>? deferreds)
+    {
+        var items = ToObjectList(value);
+        writer.WriteUInt((ulong)items.Count);
+        foreach (var item in items)
+            EncodeFieldValue(elemType, item, writer, deferreds);
+    }
+
+    private void EncodeArrayElements(GobFieldType elemType, object? value,
+        GobWriter writer, List<(int, byte[])>? deferreds)
+    {
+        var items = ToObjectList(value);
+        writer.WriteUInt((ulong)items.Count);
+        foreach (var item in items)
+            EncodeFieldValue(elemType, item, writer, deferreds);
+    }
+
+    private void EncodeMapElements(MapType m, object? value,
+        GobWriter writer, List<(int, byte[])>? deferreds)
+    {
+        if (value is not IDictionary dict) { writer.WriteUInt(0); return; }
+        writer.WriteUInt((ulong)dict.Count);
+        foreach (DictionaryEntry entry in dict)
+        {
+            EncodeFieldValue(m.Key, entry.Key, writer, deferreds);
+            EncodeFieldValue(m.Value, entry.Value, writer, deferreds);
+        }
+    }
+
+    private static List<object?> ToObjectList(object? value)
+    {
+        if (value is null) return [];
+        if (value is IEnumerable en)
+            return en.Cast<object?>().ToList();
+        return [];
+    }
+
+    // ── Interface field ───────────────────────────────────────────────────────
+
+    // Returns true if deferred pattern (struct body ends, no terminator written).
+    // Returns false if inline positive pattern (struct body continues normally).
+    private bool EncodeInterfaceField(object value, GobWriter writer,
+        List<(int TypeId, byte[] Payload)> deferreds)
+    {
+        string goName;
+        GobSchema schema;
+
+        if (value is GobObject go)
+        {
+            goName = go.GobType;
+            schema = go.Schema;
+        }
+        else
+        {
+            var attr = value.GetType().GetCustomAttribute<GobStructAttribute>()
+                ?? throw new GobEncodeException(
+                    $"Interface value type {value.GetType().Name} has no [GobStruct] attribute.");
+            goName = attr.GoTypeName;
+            schema = GobSchema.For(value.GetType());
+        }
+
+        // If already registered (top-level or previous inline), use inline positive pattern.
+        bool alreadyKnown = _topLevelSchemas.Contains(schema.Name) || _inlineSchemas.Contains(schema.Name);
+        if (alreadyKnown)
+        {
+            int existingId = _schemaRegistry[schema.Name];
+            var getter = MakeFieldGetter(value);
+            using var structMs = new MemoryStream();
+            EncodeStructPayload(schema, getter, new GobWriter(structMs), deferreds);
+            byte[] structBytes = structMs.ToArray();
+
+            writer.WriteString(goName);
+            writer.WriteInt(existingId);  // positive type ID
+            writer.WriteUInt((ulong)structBytes.Length);
+            writer.WriteRaw(structBytes);
+            return false; // inline, struct body continues
+        }
+
+        // Deferred pattern: inline type def in struct body + deferred value message.
+        // Allocate field type IDs (these may emit top-level type defs if needed).
+        var fieldIds = schema.Fields.Select(f => GetOrAllocateTypeId(f.Type)).ToList();
+
+        if (!_schemaRegistry.TryGetValue(schema.Name, out int typeId))
+        {
+            typeId = _nextId++;
+            _schemaRegistry[schema.Name] = typeId;
+        }
+        _inlineSchemas.Add(schema.Name);
+
+        var wireFields = schema.Fields.Select((f, i) => new FieldWireType(f.Name, fieldIds[i])).ToList();
+        var wt = new WireType(StructT: new StructWireType(new CommonType(schema.Name, typeId), wireFields));
+
+        writer.WriteString(goName);
+        writer.WriteInt(-typeId);          // inline type def signal
+        WireTypeEncoder.WriteWireType(writer, wt);
+        // Body ends here — no terminator.
+
+        // Build deferred payload: uint(byteCount) + struct_payload.
+        var fieldGetter = MakeFieldGetter(value);
+        using var payloadMs = new MemoryStream();
+        EncodeStructPayload(schema, fieldGetter, new GobWriter(payloadMs), []);
+        byte[] structPayload = payloadMs.ToArray();
+
+        using var innerMs = new MemoryStream();
+        var iw = new GobWriter(innerMs);
+        iw.WriteUInt((ulong)structPayload.Length);
+        iw.WriteRaw(structPayload);
+        deferreds.Add((typeId, innerMs.ToArray()));
+
+        return true; // deferred, struct body ends here
+    }
+
+    // ── Type ID allocation ────────────────────────────────────────────────────
+
+    private int GetOrAllocateTypeId(GobFieldType ft)
+    {
+        if (ft is PrimitiveType p) return p.BootstrapId;
+        if (ft is ISemanticGobFieldType s) return s.WireBootstrapId;
+        if (ft is MarshalerFieldType mf) return EnsureMarshalerTypeDef(mf.GoTypeName, mf.MarshalerKind);
+        if (ft is StructType st) return EnsureStructTypeDef(st.Schema);
+        if (ft is SliceType sl) return EnsureSliceTypeDef(sl);
+        if (ft is ArrayType ar) return EnsureArrayTypeDef(ar);
+        if (ft is MapType m) return EnsureMapTypeDef(m);
+        throw new GobEncodeException($"Cannot determine type ID for {ft.GetType().Name}.");
+    }
+
+    private int EnsureStructTypeDef(GobSchema schema)
+    {
+        if (_schemaRegistry.TryGetValue(schema.Name, out int existing)) return existing;
+
+        // Allocate field type IDs first (dependency ordering).
+        var fieldIds = schema.Fields.Select(f => GetOrAllocateTypeId(f.Type)).ToList();
+
+        int typeId = _nextId++;
+        _schemaRegistry[schema.Name] = typeId;
+
+        var wireFields = schema.Fields.Select((f, i) => new FieldWireType(f.Name, fieldIds[i])).ToList();
+        var wt = new WireType(StructT: new StructWireType(new CommonType(schema.Name, typeId), wireFields));
+        EmitTypeDefMessage(typeId, wt);
+
+        return typeId;
+    }
+
+    private int EnsureSliceTypeDef(SliceType sl)
+    {
+        int elemId = GetOrAllocateTypeId(sl.Elem);
+        var key = new CollectionKey("slice", elemId);
+        if (_collectionRegistry.TryGetValue(key, out int existing)) return existing;
+
+        int typeId = _nextId++;
+        _collectionRegistry[key] = typeId;
+        EmitTypeDefMessage(typeId, new WireType(SliceT: new SliceWireType(new CommonType("", typeId), elemId)));
+        return typeId;
+    }
+
+    private int EnsureArrayTypeDef(ArrayType ar)
+    {
+        int elemId = GetOrAllocateTypeId(ar.Elem);
+        var key = new CollectionKey("array", elemId, Len: ar.Length);
+        if (_collectionRegistry.TryGetValue(key, out int existing)) return existing;
+
+        int typeId = _nextId++;
+        _collectionRegistry[key] = typeId;
+        EmitTypeDefMessage(typeId, new WireType(ArrayT: new ArrayWireType(new CommonType("", typeId), elemId, ar.Length)));
+        return typeId;
+    }
+
+    private int EnsureMapTypeDef(MapType m)
+    {
+        int keyId = GetOrAllocateTypeId(m.Key);
+        int elemId = GetOrAllocateTypeId(m.Value);
+        var key = new CollectionKey("map", elemId, keyId);
+        if (_collectionRegistry.TryGetValue(key, out int existing)) return existing;
+
+        int typeId = _nextId++;
+        _collectionRegistry[key] = typeId;
+        EmitTypeDefMessage(typeId, new WireType(MapT: new MapWireType(new CommonType("", typeId), keyId, elemId)));
+        return typeId;
+    }
+
+    private int EnsureMarshalerTypeDef(string goTypeName, string marshalerKind)
+    {
+        if (_marshalerRegistry.TryGetValue(goTypeName, out int existing)) return existing;
+
+        int typeId = _nextId++;
+        _marshalerRegistry[goTypeName] = typeId;
+
+        var common = new CommonType(goTypeName, typeId);
+        var wireType = marshalerKind switch
+        {
+            "gob"    => new WireType(GobEncoderT: new MarshalerWireType(common)),
+            "binary" => new WireType(BinaryMarshalerT: new MarshalerWireType(common)),
+            "text"   => new WireType(TextMarshalerT: new MarshalerWireType(common)),
+            _ => throw new GobEncodeException($"Unknown marshaler kind '{marshalerKind}'.")
+        };
+        EmitTypeDefMessage(typeId, wireType);
+        return typeId;
+    }
+
+    // ── Message framing ───────────────────────────────────────────────────────
+
+    private void EmitTypeDefMessage(int typeId, WireType wt)
+    {
+        using var ms = new MemoryStream();
+        var w = new GobWriter(ms);
+        w.WriteInt(-typeId);
+        WireTypeEncoder.WriteWireType(w, wt);
+        EmitFramedBytes(ms.ToArray());
+    }
+
+    private void EmitValueMessage(int typeId, byte[] body)
+    {
+        using var ms = new MemoryStream();
+        var w = new GobWriter(ms);
+        w.WriteInt(typeId);
+        w.WriteRaw(body);
+        EmitFramedBytes(ms.ToArray());
+    }
+
+    private void EmitScalarMessage(int typeId, object? value)
+    {
+        using var bodyMs = new MemoryStream();
+        var bw = new GobWriter(bodyMs);
+        bw.WriteUInt(0); // singleton wrapper
+        WriteBootstrapValue(typeId, value, bw);
+        EmitValueMessage(typeId, bodyMs.ToArray());
+    }
+
+    private void EmitDeferredInterfaceMessage(int typeId, byte[] innerPayload)
+    {
+        // innerPayload = uint(byteCount) + struct_bytes
+        EmitValueMessage(typeId, innerPayload);
+    }
+
+    private void EmitFramedBytes(byte[] payload)
+    {
+        _writer.WriteUInt((ulong)payload.Length);
+        _writer.WriteRaw(payload);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static void WriteBootstrapValue(int typeId, object? value, GobWriter w)
+    {
+        switch (typeId)
+        {
+            case BootstrapTypeIds.Int:     w.WriteInt(Convert.ToInt64(value)); break;
+            case BootstrapTypeIds.UInt:    w.WriteUInt(Convert.ToUInt64(value)); break;
+            case BootstrapTypeIds.Bool:    w.WriteBool((bool)value!); break;
+            case BootstrapTypeIds.Float:   w.WriteFloat(Convert.ToDouble(value)); break;
+            case BootstrapTypeIds.Complex: w.WriteComplex((Complex)value!); break;
+            case BootstrapTypeIds.String:  w.WriteString((string)(value ?? "")); break;
+            case BootstrapTypeIds.Bytes:   w.WriteBytes((byte[])(value ?? Array.Empty<byte>())); break;
+        }
+    }
+
+    private static int? GetBootstrapTypeIdForCSharpType(Type t)
+    {
+        if (t == typeof(long) || t == typeof(int) || t == typeof(short) || t == typeof(sbyte)) return BootstrapTypeIds.Int;
+        if (t == typeof(ulong) || t == typeof(uint) || t == typeof(ushort) || t == typeof(byte)) return BootstrapTypeIds.UInt;
+        if (t == typeof(bool)) return BootstrapTypeIds.Bool;
+        if (t == typeof(double) || t == typeof(float)) return BootstrapTypeIds.Float;
+        if (t == typeof(Complex)) return BootstrapTypeIds.Complex;
+        if (t == typeof(string)) return BootstrapTypeIds.String;
+        if (t == typeof(byte[])) return BootstrapTypeIds.Bytes;
+        return null;
+    }
+
+    private static bool IsZeroValue(GobFieldType ft, object? value)
+    {
+        if (value == null) return true;
+        if (ft is PrimitiveType p) return p.BootstrapId switch
+        {
+            BootstrapTypeIds.Bool    => value is false,
+            BootstrapTypeIds.Int     => Convert.ToInt64(value) == 0L,
+            BootstrapTypeIds.UInt    => Convert.ToUInt64(value) == 0UL,
+            BootstrapTypeIds.Float   => Convert.ToDouble(value) == 0.0,
+            BootstrapTypeIds.Complex => value is Complex c && c == Complex.Zero,
+            BootstrapTypeIds.String  => value is string s && s.Length == 0,
+            BootstrapTypeIds.Bytes   => value is byte[] b && b.Length == 0,
+            BootstrapTypeIds.Interface => false, // non-null interface is never zero
+            _ => false
+        };
+        if (ft is ISemanticGobFieldType sem)
+        {
+            // Cheap check: Duration zero is TimeSpan.Zero
+            if (value is TimeSpan ts) return ts == TimeSpan.Zero;
+            return false;
+        }
+        if (ft is MarshalerFieldType) return false; // marshaler values are never zero unless null
+        if (ft is SliceType)  return value is ICollection col && col.Count == 0;
+        if (ft is MapType)    return value is IDictionary d && d.Count == 0;
+        if (ft is ArrayType)  return false; // arrays are never zero
+        if (ft is StructType) return false; // structs are never zero
+        return false;
+    }
+
+    private static Func<string, object?> MakeFieldGetter(object? container) => container switch
+    {
+        GobObject go => name => go.TryGetValue(name, out var v) ? v : null,
+        IDictionary<string, object?> dict => name => dict.TryGetValue(name, out var v) ? v : null,
+        null => _ => null,
+        _ => name => container.GetType().GetProperty(name)?.GetValue(container)
+    };
+}
