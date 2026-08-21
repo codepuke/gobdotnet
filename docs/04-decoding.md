@@ -45,7 +45,9 @@ returns `false` instead. End of stream is never swallowed silently.
 No registration is required on the decode side. The stream is self-describing: the
 concrete type definition is embedded inline and the decoder reconstructs the value
 automatically. Interface fields decode as `GobObject` with `GobType` set to the
-qualified Go type name (`"main.Point"`).
+unqualified Go type name (`"Point"`); the qualified registration name
+(`"main.Point"`) travels on the wire but only the embedded type definition names
+the decoded object.
 
 :::examples interface-values
 

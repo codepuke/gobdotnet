@@ -54,51 +54,62 @@ public class ExampleSnippets
     public void NestedStruct()
     {
         // snippet:start nested-struct
+        // Go: type Line struct { From, To Point }
         var pointSchema = new GobSchema("Point",
             ("X", GobFieldType.Int),
             ("Y", GobFieldType.Int));
 
-        var outerSchema = new GobSchema("Line",
-            ("Label", GobFieldType.String),
-            ("Origin", GobFieldType.StructOf(pointSchema)));
+        var lineSchema = new GobSchema("Line",
+            ("From", GobFieldType.StructOf(pointSchema)),
+            ("To", GobFieldType.StructOf(pointSchema)));
 
         byte[] data = Gob.Encode(new Dictionary<string, object?>
         {
-            ["Label"] = "origin",
-            ["Origin"] = new Dictionary<string, object?> { ["X"] = 3L, ["Y"] = 4L },
-        }, outerSchema);
+            ["From"] = new Dictionary<string, object?> { ["X"] = 1L, ["Y"] = 2L },
+            ["To"] = new Dictionary<string, object?> { ["X"] = 3L, ["Y"] = 4L },
+        }, lineSchema);
 
         var line = Gob.Decode<GobObject>(data);
-        var origin = (GobObject)line["Origin"]!;
+        var to = (GobObject)line["To"]!;
+        long toX = (long)to["X"]!;
         // snippet:end
 
-        Assert.Equal("origin", line["Label"]);
-        Assert.Equal(3L, origin["X"]);
-        Assert.Equal(4L, origin["Y"]);
+        Assert.Equal(3L, toX);
+        Assert.Equal(4L, to["Y"]);
+        var from = (GobObject)line["From"]!;
+        Assert.Equal(1L, from["X"]);
+        Assert.Equal(2L, from["Y"]);
     }
 
     [Fact]
     public void ZeroFieldsOmitted()
     {
         // snippet:start zero-fields-omitted
-        var schema = new GobSchema("Partial",
-            ("Name", GobFieldType.String),
-            ("Value", GobFieldType.Int));
+        var schema = new GobSchema("Point",
+            ("X", GobFieldType.Int),
+            ("Y", GobFieldType.Int));
 
-        // Value is zero, so gob omits it from the wire entirely...
-        byte[] data = Gob.Encode(new Dictionary<string, object?>
+        byte[] full = Gob.Encode(new Dictionary<string, object?>
         {
-            ["Name"] = "test",
-            ["Value"] = 0L,
+            ["X"] = 3L,
+            ["Y"] = 4L,
+        }, schema);
+
+        // Y is zero, so gob omits it from the wire entirely...
+        byte[] partial = Gob.Encode(new Dictionary<string, object?>
+        {
+            ["X"] = 3L,
+            ["Y"] = 0L,
         }, schema);
 
         // ...and the decoder puts the zero value back on the way out.
-        var decoded = Gob.Decode<GobObject>(data);
-        long value = (long)decoded["Value"]!;
+        var decoded = Gob.Decode<GobObject>(partial);
+        long y = (long)decoded["Y"]!;
         // snippet:end
 
-        Assert.Equal("test", decoded["Name"]);
-        Assert.Equal(0L, value);
+        Assert.True(partial.Length < full.Length);
+        Assert.Equal(3L, decoded["X"]);
+        Assert.Equal(0L, y);
     }
 
     // ── Scalars and collections ───────────────────────────────────────────────
@@ -119,27 +130,27 @@ public class ExampleSnippets
     public void EncodeSlice()
     {
         // snippet:start encode-slice
-        byte[] data = Gob.Encode(new List<long> { 10, 20, 30 });
+        byte[] data = Gob.Encode(new List<long> { 1, 2, 3 });
 
         // Slices decode as List<object?> when no target type is given.
         var items = (List<object?>)Gob.Decode(data)!;
         // snippet:end
 
-        Assert.Equal(new object?[] { 10L, 20L, 30L }, items);
+        Assert.Equal(new object?[] { 1L, 2L, 3L }, items);
     }
 
     [Fact]
     public void EncodeMap()
     {
         // snippet:start encode-map
-        byte[] data = Gob.Encode(new Dictionary<string, long> { ["x"] = 1, ["y"] = 2 });
+        byte[] data = Gob.Encode(new Dictionary<string, long> { ["one"] = 1, ["two"] = 2 });
 
         // Maps decode as Dictionary<object, object?> when no target type is given.
         var m = (Dictionary<object, object?>)Gob.Decode(data)!;
         // snippet:end
 
-        Assert.Equal(1L, m["x"]);
-        Assert.Equal(2L, m["y"]);
+        Assert.Equal(1L, m["one"]);
+        Assert.Equal(2L, m["two"]);
     }
 
     // ── Streams ───────────────────────────────────────────────────────────────
@@ -153,8 +164,8 @@ public class ExampleSnippets
         // One encoder over one stream: the Point type definition is sent once,
         // then every later message references it by id.
         var enc = new GobEncoder(stream);
-        enc.Encode(new Point { X = 1, Y = 2 });
         enc.Encode(new Point { X = 3, Y = 4 });
+        enc.Encode(new Point { X = 5, Y = 6 });
 
         stream.Position = 0;
 
@@ -163,10 +174,10 @@ public class ExampleSnippets
         var second = dec.Decode<GobObject>();
         // snippet:end
 
-        Assert.Equal(1L, first["X"]);
-        Assert.Equal(2L, first["Y"]);
-        Assert.Equal(3L, second["X"]);
-        Assert.Equal(4L, second["Y"]);
+        Assert.Equal(3L, first["X"]);
+        Assert.Equal(4L, first["Y"]);
+        Assert.Equal(5L, second["X"]);
+        Assert.Equal(6L, second["Y"]);
     }
 
     [Fact]
@@ -174,8 +185,8 @@ public class ExampleSnippets
     {
         var stream = new MemoryStream();
         var writer = new GobEncoder(stream);
-        writer.Encode(new Point { X = 1, Y = 2 });
         writer.Encode(new Point { X = 3, Y = 4 });
+        writer.Encode(new Point { X = 5, Y = 6 });
         stream.Position = 0;
 
         // snippet:start end-of-stream
@@ -199,18 +210,20 @@ public class ExampleSnippets
         byte[] data = File.ReadAllBytes(TestDataPath("interface_value.gob"));
 
         // snippet:start interface-values
-        // A Go interface{} field carries its concrete type along with the value,
-        // so the decoder can hand back a fully typed GobObject for it.
-        var container = Gob.Decode<GobObject>(data);
-        var inner = (GobObject)container["Value"]!;
+        // Go: type Box struct { Value any } with a Point{3, 4} inside, registered
+        // via gob.Register(Point{}). An interface field carries its concrete type
+        // along with the value, so the decoder can hand back a fully typed
+        // GobObject for it.
+        var box = Gob.Decode<GobObject>(data);
+        var inner = (GobObject)box["Value"]!;
 
         string concreteType = inner.GobType;
         // snippet:end
 
-        Assert.Equal("Container", container.GobType);
+        Assert.Equal("Box", box.GobType);
         Assert.Equal("Point", concreteType);
-        Assert.Equal(1L, inner["X"]);
-        Assert.Equal(2L, inner["Y"]);
+        Assert.Equal(3L, inner["X"]);
+        Assert.Equal(4L, inner["Y"]);
     }
 
     // ── Codecs ────────────────────────────────────────────────────────────────
@@ -246,20 +259,31 @@ public class ExampleSnippets
     [Fact]
     public void CustomMarshaler()
     {
-        byte[] data = File.ReadAllBytes(TestDataPath("scalar_time.gob"));
-        var stream = new MemoryStream(data);
+        var stream = new MemoryStream();
 
         // snippet:start custom-marshaler
-        // Register a codec to decode any Go type implementing GobEncoder,
-        // BinaryMarshaler, or TextMarshaler into the C# type you actually want.
-        // The key is the unqualified Go type name as it appears on the wire.
-        var decoder = new GobDecoder(stream);
-        decoder.RegisterCodec("Time", new UnixSecondsCodec());
+        // Go: type Celsius float64, a BinaryMarshaler that writes the temperature
+        // as 8 big-endian IEEE 754 bytes. CelsiusCodec implements IGobCodec<double>
+        // to speak that format; register it under the unqualified Go type name as
+        // it appears on the wire. A schema field typed Marshaler("Celsius",
+        // "binary") routes values through it.
+        var codec = new CelsiusCodec();
+        var schema = new GobSchema("Reading",
+            ("Temp", GobFieldType.Marshaler("Celsius", "binary")));
 
-        long unixSeconds = decoder.Decode<long>();
+        var encoder = new GobEncoder(stream);
+        encoder.RegisterCodec("Celsius", codec);
+        encoder.Encode(new Dictionary<string, object?> { ["Temp"] = 21.5 }, schema);
+
+        stream.Position = 0;
+
+        var decoder = new GobDecoder(stream);
+        decoder.RegisterCodec("Celsius", codec);
+        var reading = decoder.Decode<GobObject>();
+        double celsius = (double)reading["Temp"]!;
         // snippet:end
 
-        Assert.Equal(1257894000L, unixSeconds);
+        Assert.Equal(21.5, celsius);
     }
 
     // ── Schemas ───────────────────────────────────────────────────────────────
@@ -290,23 +314,29 @@ public class ExampleSnippets
     public void SemanticType()
     {
         // snippet:start semantic-type
-        // Go: type Status string — a named primitive. A semantic type converts
-        // your C# type to the underlying wire type on the way out.
+        // Go: type Status string, a named primitive. A semantic type converts
+        // your C# type to the underlying wire type on the way out. Here the C#
+        // side is an enum, so the wire value is the PascalCase name "Active"
+        // (a port that models Status as plain strings may write "active").
         var statusType = GobFieldType.SemanticString<Status>(
             decode: s => Enum.Parse<Status>(s),
             encode: t => t.ToString(),
             zero: Status.Unknown);
 
-        var schema = new GobSchema("Event", ("Status", statusType));
+        var schema = new GobSchema("User",
+            ("Name", GobFieldType.String),
+            ("Status", statusType));
 
         byte[] data = Gob.Encode(new Dictionary<string, object?>
         {
+            ["Name"] = "Ada",
             ["Status"] = Status.Active,
         }, schema);
         // snippet:end
 
         // Semantic types are encoder-side only: the decoder yields the wire type.
         var decoded = Gob.Decode<GobObject>(data);
+        Assert.Equal("Ada", decoded["Name"]);
         Assert.Equal("Active", decoded["Status"]);
     }
 
@@ -338,26 +368,21 @@ public partial class Point  // `partial` lets the source generator emit the sche
 // snippet:end
 
 /// <summary>
-/// Decodes Go's <c>time.Time</c> BinaryMarshaler payload down to plain Unix seconds.
-/// Referenced by the <c>custom-codec</c> snippet.
+/// Speaks the wire format of Go's <c>type Celsius float64</c>, a BinaryMarshaler
+/// whose payload is the temperature as 8 big-endian IEEE 754 bytes.
+/// Referenced by the <c>custom-marshaler</c> snippet.
 /// </summary>
-public sealed class UnixSecondsCodec : IGobCodec<long>
+public sealed class CelsiusCodec : IGobCodec<double>
 {
-    // Go counts seconds from January 1, year 1; Unix counts from 1970.
-    private const long SecondsFromYear1ToUnixEpoch = 62135596800L;
-
     public string MarshalerType => "binary";   // "gob", "binary", or "text"
 
-    public long Decode(ReadOnlySpan<byte> data) =>
-        BinaryPrimitives.ReadInt64BigEndian(data[1..9]) - SecondsFromYear1ToUnixEpoch;
+    public double Decode(ReadOnlySpan<byte> data) =>
+        BinaryPrimitives.ReadDoubleBigEndian(data);
 
-    public byte[] Encode(long value)
+    public byte[] Encode(double value)
     {
-        var buf = new byte[15];
-        buf[0] = 1;   // version
-        BinaryPrimitives.WriteInt64BigEndian(
-            buf.AsSpan(1, 8), value + SecondsFromYear1ToUnixEpoch);
-        BinaryPrimitives.WriteInt16BigEndian(buf.AsSpan(13, 2), -1);   // UTC sentinel
+        var buf = new byte[8];
+        BinaryPrimitives.WriteDoubleBigEndian(buf, value);
         return buf;
     }
 }

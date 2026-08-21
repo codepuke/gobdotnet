@@ -322,10 +322,9 @@ public class DecoderTests
     {
         var result = Gob.Decode(LoadGob("interface_value")) as GobObject;
         Assert.NotNull(result);
-        Assert.Equal("Container", result!.GobType);
+        Assert.Equal("Box", result!.GobType);
 
         var json = LoadJson("interface_value").GetProperty("value");
-        Assert.Equal(json.GetProperty("Name").GetString(), result["Name"]);
 
         var innerValue = result["Value"] as GobObject;
         Assert.NotNull(innerValue);

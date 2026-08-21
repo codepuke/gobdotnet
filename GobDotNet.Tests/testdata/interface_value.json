@@ -1,15 +1,13 @@
 {
   "fields": {
-    "Name": "string",
     "Value": "interface"
   },
-  "gob_type": "Container",
+  "gob_type": "Box",
   "type": "struct",
   "value": {
-    "Name": "test",
     "Value": {
-      "X": 1,
-      "Y": 2,
+      "X": 3,
+      "Y": 4,
       "gob_type": "Point"
     }
   }

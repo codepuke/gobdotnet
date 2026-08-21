@@ -56,12 +56,11 @@ interface the type implements.
 `codecs` constructor parameter is only consulted if it implements an interface
 internal to the library. Your own codec implements the public `IGobCodec<T>` only, so
 a constructor-passed codec is ignored and the value comes back as `GobEncoded`. Use
-`RegisterCodec<T>()` after construction, as the example above does, and your `Decode`
-is called.
+`RegisterCodec<T>()` after construction, as the example above does, and both halves
+of your codec are used: `Decode` on the way in, `Encode` on the way out.
 
-**Custom codecs are decode-side.** `GobEncoder` will only call the encode half of a
-codec that implements the same library-internal interface, which means the built-in
-`TimeCodec` and `GuidCodec` can encode but a codec defined in your own assembly
-cannot — encoding a value of that type throws `GobEncodeException`. To send such a
-type to Go, model it explicitly instead: describe the payload with a `GobSchema`, or
-use a [semantic type](schemas#semantic-types) over the underlying primitive.
+**Encoding needs the field described as a marshaler type.** The encoder dispatches on
+the C# type, and a plain `double` encodes as an ordinary gob float. To route a value
+through your codec, name the Go type in the schema with
+`GobFieldType.Marshaler("Celsius", "binary")`, as the example above does. The second
+argument matches the codec's `MarshalerType`.

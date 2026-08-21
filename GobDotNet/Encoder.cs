@@ -49,7 +49,19 @@ public sealed class GobEncoder
     {
         ArgumentNullException.ThrowIfNull(typeName);
         ArgumentNullException.ThrowIfNull(codec);
-        lock (_lock) _codecs[typeName] = codec;
+        // Wrap codecs that don't implement the internal ICodecObjectEncoder so a
+        // codec defined outside this assembly can encode, mirroring the decoder's
+        // RegisterCodec wrapping.
+        lock (_lock)
+            _codecs[typeName] = codec is ICodecObjectEncoder
+                ? codec
+                : new CodecEncoderAdapter<T>(codec);
+    }
+
+    private sealed class CodecEncoderAdapter<T>(IGobCodec<T> inner) : IGobCodec, ICodecObjectEncoder
+    {
+        public string MarshalerType => inner.MarshalerType;
+        public byte[] EncodeObject(object value) => inner.Encode((T)value);
     }
 
     // ── Top-level dispatch ────────────────────────────────────────────────────

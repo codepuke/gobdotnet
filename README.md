@@ -418,7 +418,9 @@ var dec = new GobDecoder(stream);
 dec.RegisterCodec("MyType", new MyTypeCodec());
 ```
 
-> **Note:** Codecs passed via the constructor dictionary use the `ICodecObjectDecoder` internal interface. If your codec implements only `IGobCodec<T>` (the public interface), use `RegisterCodec<T>()` after construction to ensure your `Decode` method is called. Codecs registered via the constructor that don't implement the internal interface will return `GobEncoded` instead.
+> **Note:** Codecs passed via the constructor dictionary use internal interfaces (`ICodecObjectDecoder` / `ICodecObjectEncoder`). If your codec implements only `IGobCodec<T>` (the public interface), use `RegisterCodec<T>()` after construction: the decoder then calls your `Decode`, and the encoder wraps the codec so your `Encode` is reachable too. Codecs registered via the constructor that don't implement the internal interfaces will return `GobEncoded` on decode and throw `GobEncodeException` on encode.
+>
+> On the encode side, describe the field as `GobFieldType.Marshaler("MyType", "binary")` in a `GobSchema` so the encoder knows to route the value through the codec.
 
 ---
 

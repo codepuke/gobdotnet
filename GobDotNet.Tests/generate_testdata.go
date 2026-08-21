@@ -44,10 +44,9 @@ type PartialStruct struct {
 	Extra float64
 }
 
-// Container holds an interface{} field so we can test interface encoding.
-type Container struct {
-	Name  string
-	Value interface{}
+// Box holds an interface field so we can test interface encoding.
+type Box struct {
+	Value any
 }
 
 // HasUUID wraps a uuid.UUID field to test BinaryMarshaler encoding.
@@ -265,20 +264,20 @@ func main() {
 		})
 
 	// --- Interface value ---
-	// Container.Value is interface{}; the concrete value Point must be registered.
+	// Box.Value is an interface; the concrete value Point must be registered
+	// (gob.Register(Point{}) above registers it as "main.Point").
 
 	gen(dir, "interface_value",
 		func(e *gob.Encoder) {
-			must(e.Encode(Container{Name: "test", Value: Point{X: 1, Y: 2}}))
+			must(e.Encode(Box{Value: Point{X: 3, Y: 4}}))
 		},
 		M{
 			"type":     "struct",
-			"gob_type": "Container",
+			"gob_type": "Box",
 			"value": M{
-				"Name":  "test",
-				"Value": M{"gob_type": "Point", "X": 1, "Y": 2},
+				"Value": M{"gob_type": "Point", "X": 3, "Y": 4},
 			},
-			"fields": M{"Name": "string", "Value": "interface"},
+			"fields": M{"Value": "interface"},
 		})
 
 	// --- BinaryMarshaler: time.Time ---
