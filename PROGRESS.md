@@ -13,11 +13,13 @@ Working log for implementing gobdotnet. Claude Code reads this at the start of e
 
 ## Current state
 
-**Phase:** Phase 8 complete. All 8 phases done. 283 tests passing.
-**Last session:** 2026-04-18
-**Branch:** —
+**Phase:** Phase 8 complete. All 8 phases done. **299 tests passing** (283 + 16 new snippet examples), incl. 17 go_verify cross-validation tests.
+**Last session:** 2026-08-20
+**Branch:** main
 
-**Next session should start with:** Project is feature-complete per PRD. Options: (1) CI/CD pipeline setup, (2) NuGet package prep (README, package metadata, release notes), (3) API polish pass, or (4) new features from backlog. Discuss with user.
+**Next session should start with:** (1) CI/CD pipeline setup, (2) NuGet package prep, (3) API polish pass — including the encoder-side custom codec gap logged under Discovered work.
+
+> **Environment note:** there is no system-wide `dotnet` on this machine — the Homebrew cask needs an interactive sudo password that agent sessions cannot supply. The SDK (10.0.400) is installed per-user at `~/.dotnet` via Microsoft's `dotnet-install.sh`. Prefix commands with `export PATH="$HOME/.dotnet:$PATH"` or they will fail with "command not found".
 
 ---
 
@@ -189,6 +191,18 @@ _(empty — all phases complete)_
 
 - **Singleton wrapper for top-level marshalers**: `GobEncoder`/`BinaryMarshaler`/`TextMarshaler` values encoded at the top level have a `0x00` singleton wrapper prefix (same as other non-struct scalars) before the `ReadBytes()` length+data. `DecodeMarshalerValue` is correct for field use (no wrapper); `DecodeValue` now consumes the wrapper before delegating.
 
+- **User-defined codecs cannot encode.** `GobEncoder.EncodeMarshalerTopLevel` (`Encoder.cs:140`) and the field-level path (`Encoder.cs:228`) both require the codec to implement `ICodecObjectEncoder`, which is **internal**. `RegisterCodec<T>` stores the codec as-is without wrapping it, so a codec defined outside the GobDotNet assembly can only ever decode — encoding a value of that type throws `GobEncodeException`. Decoding is fine: `GobDecoder.RegisterCodec<T>` (`Decoder.cs:44`) wraps the public `IGobCodec<T>.Decode` in a lambda. The README's "Custom Codecs" section shows an `Encode` method as though it were reachable; `docs/05-codecs.md` documents the real behaviour. **Fix (not done, needs a decision):** have `GobEncoder.RegisterCodec<T>` wrap the codec the way the decoder does, mirroring `RegisterCodecInternal`. This is a public-API behaviour change, so it was surfaced rather than applied.
+
+- **codepuke topic ids — gobdotnet defines the canonical set.** The codepuke site (`SYNCING.md`) extracts snippets by `snippet:start <topic>` region markers, and renders every language's variant of a topic in one tabbed block. When this work was done, `codepuke/content/manifest.json` had `"topics": []` for every source and **no sibling repo contained a single marker**, so gobdotnet went first. All 16 C# snippets live in `GobDotNet.Tests/ExampleSnippets.cs`, one topic per fact, which keeps the "at most once per file, at most once per language across all repos" rule auditable with a single grep.
+
+  **Reconciled 2026-08-20 across all four repos.** Every port had independently declared itself first mover, so four different vocabularies existed. Ties were broken toward gobts (most internally coherent); any id with 3+ repos already agreeing won outright. Renames applied: gobspect `encode-nested-struct`→`nested-struct`, `encode-interface`→`interface-values`, `encode-time`→`time-values`; pygob `interface-value`→`interface-values`, `decode-stream-until-eof`→`end-of-stream`; gobdotnet `encode-scalar`→`encode-scalars`, `stream-multiple`→`stream-multiple-values`, `stream-eof`→`end-of-stream`, `decode-interface`→`interface-values`, `decode-time`→`time-values`, `decode-uuid`→`uuid-values`, `custom-codec`→`custom-marshaler`, `semantic-types`→`semantic-type`. gobts was left unchanged.
+
+  Canonical shared ids and their coverage: `encode-struct`, `decode-struct`, `encode-slice`, `encode-map`, `nested-struct`, `interface-values` (all 4); `end-of-stream`, `stream-multiple-values`, `time-values` (3); `custom-marshaler`, `define-schema`, `encode-scalars`, `semantic-type`, `uuid-values`, `zero-fields-omitted` (2).
+
+  **Known remaining divergence — structural, not naming:** gobts splits the multi-message stream example into two topics (`stream-encode`, `stream-decode`) where gobspect, pygob, and gobdotnet each use one combined `stream-multiple-values`. Unifying that means rewriting gobts's example bodies and the surrounding prose in its `docs/02-encoding-decoding.md`, so it was left alone rather than renamed into a half-match.
+
+  Note for whoever syncs: `cmd/sync` reads each repo **at the git ref pinned in `codepuke/sources.json` (`main`)**, so nothing here is visible to codepuke until it is committed and on `main`.
+
 ---
 
 ## Decisions log
@@ -259,3 +273,12 @@ _(empty — all phases complete)_
 - Critical bug fixed: GobFieldTypeHelper.FromCSharpType(DateTimeOffset) was using "binary" marshaler kind — must be "gob" because time.Time implements encoding.GobEncoder (GobEncoderT wire type, field delta=5=index 4). Fixed in Types.cs line 318.
 - Partial / blocked: none
 - Next session: Phase 8 — Property Tests & Benchmarks
+
+### 2026-08-20 (Session 9)
+- Worked on: codepuke site integration — snippet markers + docs pages (no library code touched)
+- Completed: `GobDotNet.Tests/ExampleSnippets.cs` (16 marked topics, one `[Fact]` each); `docs/` with 8 numbered pages (`00-overview` … `07-wire-format`) wired to those topics via `:::examples`; PROGRESS.md Discovered work entries
+- Key finding: user-defined codecs can decode but not encode — `ICodecObjectEncoder` is internal. Logged under Discovered work; deliberately NOT fixed (public-API behaviour change).
+- Also: reconciled codepuke topic ids across all four ports after gobspect/gobts/pygob landed their own (conflicting) sets. Renamed 8 ids here, 3 in gobspect, 2 in pygob; gobts unchanged. `go test ./...` green in gobspect, `pytest tests/test_examples.py` green in pygob (16 passed, including its marker validator).
+- Verified: installed SDK 10.0.400 to `~/.dotnet` (no sudo needed) after the Homebrew cask failed on an interactive sudo prompt. `dotnet build` clean (0 errors, no new warnings from ExampleSnippets.cs); `dotnet test` **299 passed / 0 failed / 0 skipped**, including all 16 snippet facts and all 17 go_verify tests — so the snippet examples are wire-verified against Go, not just self-consistent.
+- Partial / blocked: none
+- Next session: CI/CD or NuGet prep; decide on the encoder-side codec gap
