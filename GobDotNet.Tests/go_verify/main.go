@@ -112,6 +112,25 @@ type Pong struct {
 	Ping *Ping
 }
 
+// Event holds one value of each marshaler kind gob still sends (must match
+// generate_testdata.go).
+type Event struct {
+	Name string
+	At   time.Time
+	ID   uuid.UUID
+}
+
+// Timeline holds Events.
+type Timeline struct {
+	Events []Event
+}
+
+// eventJSON reports an Event as generate_testdata.go's sidecars do.
+func eventJSON(e Event) map[string]any {
+	_, offset := e.At.Zone()
+	return map[string]any{"Name": e.Name, "At": e.At.Format(time.RFC3339Nano), "Offset": offset, "ID": e.ID.String()}
+}
+
 // --- Result type ---
 
 type result struct {
@@ -376,6 +395,26 @@ func run(testName string, data []byte) {
 			return
 		}
 		writeOK(tagged(reflect.ValueOf(v)))
+
+	case "struct_event":
+		v, err := decode[Event](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(eventJSON(v))
+
+	case "time_unrepresentable":
+		v, err := decode[Timeline](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		events := make([]any, len(v.Events))
+		for i, e := range v.Events {
+			events[i] = eventJSON(e)
+		}
+		writeOK(map[string]any{"Events": events})
 
 	case "wrapper":
 		v, err := decode[Wrapper](data)

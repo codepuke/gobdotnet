@@ -531,24 +531,42 @@ public class CorruptInputTests
         })));
     }
 
-    [Fact]
-    public void CodecRejectingTheBytes_IsADecodeError()
+    private static byte[] TopLevelTime(byte[] blob)
     {
-        // A time.Time blob whose seconds DateTimeOffset cannot represent.
-        var blob = new byte[15];
-        blob[0] = 1;
-        BinaryPrimitives.WriteInt64BigEndian(blob.AsSpan(1), long.MaxValue);
-        BinaryPrimitives.WriteInt16BigEndian(blob.AsSpan(13), -1);
         var def = TypeDef(StructId, new WireType(GobEncoderT: new MarshalerWireType(new CommonType("Time", StructId))));
-        var stream = Concat(def, Message(w =>
+        return Concat(def, Message(w =>
         {
             w.WriteInt(StructId);
             w.WriteUInt(0);
             w.WriteBytes(blob);
         }));
+    }
 
-        var decoder = new GobDecoder(new MemoryStream(stream), DefaultCodecs.All);
-        Assert.Throws<GobDecodeException>(() => decoder.Decode());
+    [Fact]
+    public void CodecRejectingTheBytes_IsADecodeError()
+    {
+        // A time.Time blob one byte short: Go's UnmarshalBinary rejects it too.
+        var blob = new byte[14];
+        blob[0] = 1;
+        var decoder = new GobDecoder(new MemoryStream(TopLevelTime(blob)), DefaultCodecs.All);
+        var ex = Assert.Throws<GobDecodeException>(() => decoder.Decode());
+        Assert.Contains("15 bytes, not 14", ex.Message);
+    }
+
+    [Fact]
+    public void CodecUnableToRepresentTheValue_DecodesAsGobEncoded()
+    {
+        // A well-formed time.Time whose seconds DateTimeOffset cannot represent comes
+        // back as the bytes Go sent, not as an error.
+        var blob = new byte[15];
+        blob[0] = 1;
+        BinaryPrimitives.WriteInt64BigEndian(blob.AsSpan(1), long.MaxValue);
+        BinaryPrimitives.WriteInt16BigEndian(blob.AsSpan(13), -1);
+        var decoder = new GobDecoder(new MemoryStream(TopLevelTime(blob)), DefaultCodecs.All);
+        var encoded = Assert.IsType<GobEncoded>(decoder.Decode());
+        Assert.Equal("Time", encoded.TypeName);
+        Assert.Equal("gob", encoded.Kind);
+        Assert.Equal(blob, encoded.Data);
     }
 
     // ── Truncation ────────────────────────────────────────────────────────────

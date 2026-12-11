@@ -13,8 +13,16 @@ Without one, the value decodes to a `GobEncoded`:
 
 ```csharp
 var raw = Gob.Decode<GobObject>(bytes);
-var enc = (GobEncoded)raw["CreatedAt"]!;   // enc.TypeName == "Time", enc.Data is byte[15]
+var enc = (GobEncoded)raw["CreatedAt"]!;   // enc.TypeName == "Time", enc.Kind == "gob", enc.Data is byte[15]
 ```
+
+`Kind` says which marshaler interface wrote the bytes: `"gob"` (`GobEncoder`),
+`"binary"` (`BinaryMarshaler`) or `"text"` (`TextMarshaler`). Go's decoder accepts the
+bytes only into a type that implements the matching unmarshaler, so the encoder keeps
+it: a `GobEncoded` is written back verbatim, with its kind, and never goes through a
+codec. A decoded struct's schema describes its marshaler fields by name and kind
+(`GobFieldType.Marshaler("Time", "gob")`), so a decoded `GobObject` re-encodes to what
+Go sent, with or without codecs.
 
 ## Built-in codecs
 
@@ -28,13 +36,21 @@ var enc = (GobEncoded)raw["CreatedAt"]!;   // enc.TypeName == "Time", enc.Data i
 `DateTimeOffset`, in both directions:
 
 - UTC times decode with a `TimeSpan.Zero` offset.
+- It accepts exactly the bytes Go's `time.Time.UnmarshalBinary` accepts: version 1 at
+  15 bytes, or version 2, which Go writes for an offset that is not a whole number of
+  minutes, at 16. Any other version or length is a `GobDecodeException`.
+- A well-formed time that a `DateTimeOffset` cannot hold decodes as the `GobEncoded`
+  Go sent, which re-encodes unchanged. That covers a year outside 1 to 9999, an offset
+  beyond ±14 hours, and an offset that is not a whole number of minutes, such as the
+  local mean time Go uses for dates before time zones existed (Amsterdam was
+  +00:19:32). `TimeCodec.Instance.Decode` throws for such a time, and
+  `TimeCodec.Instance.TryDecode` returns `false`.
 - `DateTimeOffset` has 100 ns tick precision, so sub-tick nanoseconds from Go are
   truncated on decode.
-- The wire format stores whole-minute offsets only; sub-minute offsets are truncated
-  on encode. Real-world time zones are always whole minutes, so this is safe in
-  practice.
 - Go's IANA zone name (`"America/New_York"`) cannot be represented in a
   `DateTimeOffset` — only the numeric offset survives a round-trip.
+- An offset of exactly -1 minute cannot be encoded: it is Go's marker for UTC, and
+  Go's own `MarshalBinary` refuses it.
 
 **`GuidCodec`** (`DefaultCodecs.All["UUID"]`) maps a 16-byte RFC 4122 big-endian UUID
 to `Guid`. It is compatible with `github.com/google/uuid`, `github.com/gofrs/uuid`,
@@ -48,7 +64,8 @@ Implement `IGobCodec<T>` and register it under the Go type's unqualified wire na
 :::examples custom-marshaler
 
 `MarshalerType` returns `"gob"`, `"binary"`, or `"text"` — matching which Go marshaler
-interface the type implements.
+interface the type implements. A codec is used only for values of that kind: a value
+of the same name but another kind decodes as `GobEncoded`.
 
 ### Two rules worth knowing
 

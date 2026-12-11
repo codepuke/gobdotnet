@@ -1,0 +1,38 @@
+{
+  "gob_type": "Timeline",
+  "type": "struct",
+  "value": {
+    "Events": [
+      {
+        "At": "1900-01-01T00:00:00+00:19",
+        "ID": "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+        "Name": "amsterdam-lmt",
+        "Offset": 1172
+      },
+      {
+        "At": "1880-01-01T00:00:00-00:25",
+        "ID": "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+        "Name": "dublin-lmt",
+        "Offset": -1521
+      },
+      {
+        "At": "20000-01-01T00:00:00Z",
+        "ID": "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+        "Name": "far-future",
+        "Offset": 0
+      },
+      {
+        "At": "-0001-01-01T00:00:00Z",
+        "ID": "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+        "Name": "before-year-1",
+        "Offset": 0
+      },
+      {
+        "At": "2000-01-01T00:00:00+15:00",
+        "ID": "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+        "Name": "offset-15h",
+        "Offset": 54000
+      }
+    ]
+  }
+}

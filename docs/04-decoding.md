@@ -31,7 +31,32 @@ dictionary that also carries the Go type name and the schema needed to re-encode
 :::examples decode-struct
 
 Because a `GobObject` knows its own schema, you can feed it straight back to an
-encoder: `enc.Encode(gobObject)` reproduces an equivalent stream.
+encoder: `enc.Encode(gobObject)` reproduces an equivalent stream. That includes
+fields of marshaler types such as `time.Time`, whether they decoded to a codec's
+value or to a `GobEncoded`.
+
+## Decoding into your own classes
+
+`Register<T>` maps a Go struct name to a class, and every value of that struct type
+then decodes to a new `T`:
+
+```csharp
+public class Point { public long X { get; set; } public int Y { get; set; } }
+
+var dec = new GobDecoder(stream);
+dec.Register<Point>("Point");
+Point p = dec.Decode<Point>();
+```
+
+Fields are matched to properties by Go field name, honouring `[GobField(Name = ...)]`.
+A field the class has no property for is skipped, as Go skips fields its struct
+lacks. Each value is converted to its property's type: integers to any integer type
+they fit, `double` to `float`, `time.Duration` nanoseconds to `TimeSpan`, slices to
+arrays and lists, maps to dictionaries, and a nested struct to the property's class.
+A value that cannot be converted, such as a Go `string` for an `int` property, an
+integer too large for its property, or a `GobEncoded` for a `DateTimeOffset` property
+when no codec is registered, throws `GobDecodeException` naming the property and both
+types.
 
 ## End of stream
 

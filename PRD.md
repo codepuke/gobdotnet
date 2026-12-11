@@ -291,17 +291,27 @@ public sealed class GobObject : IReadOnlyDictionary<string, object?>
 
 ```csharp
 /// <summary>
-/// Holds opaque bytes for a Go type that implements GobEncoder, BinaryMarshaler,
-/// or TextMarshaler when no C# codec is registered.
+/// Holds the marshaled bytes of a Go value whose type implements GobEncoder,
+/// BinaryMarshaler, or TextMarshaler, when no C# codec is registered or the codec
+/// cannot represent the value. The encoder writes it back verbatim.
 /// </summary>
 public sealed class GobEncoded
 {
-    public string TypeName { get; }  // Unqualified Go type name (e.g., "Time", "UUID")
+    public string TypeName { get; }  // Unqualified Go type name (e.g., "Time", "UUID"); empty for a pointer
+    public string Kind { get; }      // "gob", "binary" or "text": which marshaler wrote the bytes
     public byte[] Data { get; }
 
-    public GobEncoded(string typeName, byte[] data);
+    public GobEncoded(string typeName, byte[] data, string kind);
 }
 ```
+
+The kind matters to Go: its decoder accepts the bytes only into a type that
+implements the matching unmarshaler (`time.Time` is a `GobEncoder`, `uuid.UUID` a
+`BinaryMarshaler`). The decoder sets it from the wire type. A decoded struct's schema
+describes each marshaler field as `GobFieldType.Marshaler(name, kind)`, so a decoded
+`GobObject` holding `GobEncoded` values (or codec values) re-encodes to what Go sent.
+A `GobEncoded` value is written verbatim, without consulting a codec, and must have
+the kind its field's type declares.
 
 ### [GobStruct] Attribute
 
@@ -560,7 +570,12 @@ public sealed class GobDecoder
 
     /// <summary>
     /// Register a C# type to receive decoded struct values of the named Go type.
-    /// Properties are matched by name (case-sensitive by default).
+    /// Properties are matched by Go field name ([GobField(Name)] honoured, case-sensitive).
+    /// A decoded value is converted to the property's type (integers to any integer type
+    /// they fit, double to float, Duration nanoseconds to TimeSpan, slices to arrays and
+    /// lists, maps to dictionaries, a GobObject to a class); one that cannot be is a
+    /// GobDecodeException naming the property and both types. Fields the class lacks are
+    /// skipped, as in Go.
     /// </summary>
     public void Register<T>(string goTypeName) where T : class, new();
 
@@ -655,24 +670,34 @@ Specifically:
 
 ### TimeCodec Details
 
-Go's `time.Time` wire format (15 bytes, via `BinaryMarshaler`):
+Go's `time.Time` wire format (its `MarshalBinary` bytes, sent through `GobEncoder`):
 
 ```
-byte[0]:     version = 1
+byte[0]:     version = 1 or 2
 byte[1..8]:  seconds since January 1, year 1, UTC (int64 big-endian)
-byte[9..12]: nanoseconds offset (int32 big-endian) — range [0, 999999999]
+byte[9..12]: nanoseconds (int32 big-endian)
 byte[13..14]: timezone offset in minutes (int16 big-endian)
               -1 = UTC sentinel (distinguishes from zone name "UTC")
+byte[15]:    version 2 only: the offset's remaining seconds (int8)
 ```
 
-**Decoding (Go → C#):** `DateTimeOffset` with the transmitted UTC offset. If the sentinel `-1` is present, the result uses `TimeSpan.Zero` offset.
+Go writes version 2 (16 bytes) only for an offset that is not a whole number of
+minutes, which in practice means local mean time (Amsterdam before 1937 was
++00:19:32).
 
-**Encoding (C# → Go):** `DateTimeOffset.Offset` is a `TimeSpan` with 100ns precision, but the wire format is minutes. We **narrow the offset by truncation**: offset seconds are dropped. This is a silent truncation because:
-1. Real-world time zones are always whole minutes (historically whole hours, now occasionally 30 or 45 minutes).
-2. A `DateTimeOffset` with non-whole-minute offsets is extremely rare in practice and typically represents a malformed input, not legitimate data.
-3. Throwing would be more correct but would cause nuisance failures on edge cases.
+**Decoding (Go → C#):** exactly what Go's `UnmarshalBinary` accepts: version 1 at
+exactly 15 bytes, version 2 at exactly 16. Anything else is a `GobDecodeException`.
+The result is a `DateTimeOffset` with the transmitted offset; the sentinel `-1` gives
+`TimeSpan.Zero`. A well-formed time a `DateTimeOffset` cannot hold (a year outside 1
+to 9999 in UTC or in its own offset, an offset beyond ±14 hours or not in whole
+minutes, nanoseconds outside 0 to 999,999,999) decodes as the `GobEncoded` Go sent,
+which re-encodes unchanged. `TimeCodec.Decode` throws for such a time;
+`TimeCodec.TryDecode` returns false.
 
-This behavior is documented in the `TimeCodec` xmldoc and in the Limitations section below.
+**Encoding (C# → Go):** always version 1. A `DateTimeOffset` offset is a whole number
+of minutes, so nothing is narrowed. A zero offset is written as UTC. An offset of
+exactly -1 minute is Go's UTC marker, which Go's `MarshalBinary` refuses to write, so
+the codec throws `GobEncodeException`.
 
 **Precision loss:** `DateTimeOffset` has 100ns tick precision; Go stores nanoseconds. Sub-tick nanoseconds (1–99ns) are truncated on decode. Round-tripping a Go time through `DateTimeOffset` is lossy at this level.
 
@@ -1356,7 +1381,7 @@ Documented limitations (equivalent to those in the Python port plus C#-specific 
 - **Map ordering.** Go map iteration order is random; byte-level comparison of map-containing gob streams is unreliable. Decode and compare values instead.
 - **64-bit integers only.** `BigInteger` is not supported as a `[GobStruct]` property type and throws `GobEncodeException` at schema derivation. This is fail-loud, not silent truncation.
 - **`time.Duration` decodes to `TimeSpan` with 100ns precision.** Go nanoseconds below the .NET tick (100ns) are truncated.
-- **`time.Time` offset narrowing.** Go `time.Time` can have arbitrary offset precision; `DateTimeOffset`'s minute-granularity offset is what the wire carries, so sub-minute offsets are truncated on encode. This is intentional, documented, and matches real-world time zone semantics.
+- **`time.Time` values `DateTimeOffset` cannot hold.** Go `time.Time` spans far more years than `DateTimeOffset` (1 to 9999), and its offset can be any number of seconds (local mean time). Such a time decodes as the `GobEncoded` Go sent, which re-encodes unchanged; it is never an error and never silently altered.
 - **Zone name loss.** Go `time.Time` can carry an IANA zone name (e.g., `"America/New_York"`); `DateTimeOffset` cannot preserve this. Only the numeric offset survives.
 - **Schema evolution.** Adding or removing struct fields is safe: unknown fields from Go are silently ignored; missing fields are filled with zero values. This is a gob protocol guarantee that gobdotnet inherits.
 - **Byte-level comparison is limited to scalars.** Because Go's global type registry accumulates IDs across a process, Go-generated `.gob` files for non-scalar types have different type IDs than a fresh gobdotnet encoder produces. Use `go_verify` cross-validation for these cases.

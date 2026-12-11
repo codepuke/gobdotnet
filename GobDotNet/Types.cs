@@ -132,21 +132,50 @@ public sealed class GobSchema
 }
 
 /// <summary>
-/// Opaque bytes for a Go type implementing GobEncoder, BinaryMarshaler, or TextMarshaler
-/// when no C# codec is registered.
+/// The marshaled bytes of a Go value whose type implements <c>GobEncoder</c>,
+/// <c>BinaryMarshaler</c> or <c>TextMarshaler</c>, as they travel on the wire. The
+/// decoder returns one when no codec is registered for the type, or when the codec
+/// cannot represent a well-formed value (a <c>time.Time</c> in the year 20000, say).
+/// The encoder writes one back verbatim, with its kind, without consulting a codec, so
+/// a decoded value always re-encodes to what Go sent.
 /// </summary>
 public sealed class GobEncoded
 {
+    /// <summary>The type's name on the wire: Go's unqualified name (<c>"Time"</c>), or empty for a pointer.</summary>
     public string TypeName { get; }
+
+    /// <summary>
+    /// Which marshaler interface produced the bytes: <c>"gob"</c> (<c>GobEncoder</c>),
+    /// <c>"binary"</c> (<c>BinaryMarshaler</c>) or <c>"text"</c> (<c>TextMarshaler</c>).
+    /// Go's decoder accepts the value only into a type that implements the matching
+    /// unmarshaler.
+    /// </summary>
+    public string Kind { get; }
+
+    /// <summary>The marshaled bytes.</summary>
     public byte[] Data { get; }
 
-    public GobEncoded(string typeName, byte[] data)
+    public GobEncoded(string typeName, byte[] data, string kind)
     {
         ArgumentNullException.ThrowIfNull(typeName);
         ArgumentNullException.ThrowIfNull(data);
+        ArgumentNullException.ThrowIfNull(kind);
+        if (!MarshalerKinds.IsValid(kind))
+            throw new ArgumentException($"Marshaler kind must be \"gob\", \"binary\" or \"text\", not \"{kind}\".", nameof(kind));
         TypeName = typeName;
         Data = data;
+        Kind = kind;
     }
+}
+
+/// <summary>The marshaler kinds, as <see cref="GobEncoded.Kind"/> and <see cref="IGobCodec.MarshalerType"/> name them.</summary>
+internal static class MarshalerKinds
+{
+    public const string Gob = "gob";
+    public const string Binary = "binary";
+    public const string Text = "text";
+
+    public static bool IsValid(string kind) => kind is Gob or Binary or Text;
 }
 
 // ── GobFieldType hierarchy ────────────────────────────────────────────────────

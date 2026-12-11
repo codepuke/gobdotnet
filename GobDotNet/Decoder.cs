@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
@@ -46,8 +45,10 @@ public sealed class GobDecoder
     // a deep recursion costs stack of its own.)
     private readonly HashSet<int> _typesInProgress = new();
     private readonly Dictionary<string, Type> _typeMap = new();
-    // Store codec decoders as delegates to avoid reflection on ReadOnlySpan<byte> methods.
-    private readonly Dictionary<string, Func<byte[], object>> _codecDecoders;
+    // Codec decoders by wire name, as delegates to avoid reflection on ReadOnlySpan<byte>
+    // methods, each with the marshaler kind its codec handles. A delegate returns null
+    // for a value its codec cannot represent, which then decodes as GobEncoded.
+    private readonly Dictionary<string, (string Kind, Func<byte[], object?> Decode)> _codecDecoders;
     private readonly object _lock = new();
 
     private int _depth;
@@ -78,19 +79,25 @@ public sealed class GobDecoder
         lock (_lock) _typeMap[goTypeName] = typeof(T);
     }
 
+    /// <summary>
+    /// Decodes values of the Go marshaler type named <paramref name="typeName"/> on the
+    /// wire with <paramref name="codec"/>. The codec applies only to values of its
+    /// <see cref="IGobCodec.MarshalerType"/>; any other kind decodes as
+    /// <see cref="GobEncoded"/>.
+    /// </summary>
     public void RegisterCodec<T>(string typeName, IGobCodec<T> codec)
     {
         ArgumentNullException.ThrowIfNull(typeName);
         ArgumentNullException.ThrowIfNull(codec);
-        lock (_lock) _codecDecoders[typeName] = data => codec.Decode(data)!;
+        lock (_lock) _codecDecoders[typeName] = (codec.MarshalerType, data => codec.Decode(data));
     }
 
     private void RegisterCodecInternal(string typeName, IGobCodec codec)
     {
         if (codec is ICodecObjectDecoder objectDecoder)
-            _codecDecoders[typeName] = data => objectDecoder.DecodeObject(data) ?? new GobEncoded(typeName, data);
+            _codecDecoders[typeName] = (codec.MarshalerType, objectDecoder.DecodeObject);
         else
-            _codecDecoders[typeName] = data => new GobEncoded(typeName, data);
+            _codecDecoders[typeName] = (codec.MarshalerType, _ => null);
     }
 
     /// <summary>
@@ -263,9 +270,9 @@ public sealed class GobDecoder
         if (!_typeRegistry.TryGetValue(typeId, out var wt) || wt == null)
             throw new GobDecodeException($"Unknown field type ID {typeId}.");
 
-        if (wt.GobEncoderT != null) return DecodeMarshalerValue(wt.GobEncoderT);
-        if (wt.BinaryMarshalerT != null) return DecodeMarshalerValue(wt.BinaryMarshalerT);
-        if (wt.TextMarshalerT != null) return DecodeMarshalerValue(wt.TextMarshalerT);
+        if (wt.GobEncoderT != null) return DecodeMarshalerValue(wt.GobEncoderT, MarshalerKinds.Gob);
+        if (wt.BinaryMarshalerT != null) return DecodeMarshalerValue(wt.BinaryMarshalerT, MarshalerKinds.Binary);
+        if (wt.TextMarshalerT != null) return DecodeMarshalerValue(wt.TextMarshalerT, MarshalerKinds.Text);
 
         EnterNesting();
         object value;
@@ -306,7 +313,8 @@ public sealed class GobDecoder
 
         string typeName = wt.Common.Name;
         if (_typeMap.TryGetValue(typeName, out var csType))
-            return PopulatePoco(csType, schema, fields);
+            return Poco.Populate(csType,
+                fields.Select((v, i) => new KeyValuePair<string, object?>(schema.Fields[i].Name, v)));
 
         return new GobObject(typeName, schema,
             fields.Select((v, i) => new KeyValuePair<string, object?>(schema.Fields[i].Name, v)));
@@ -397,17 +405,22 @@ public sealed class GobDecoder
         return n;
     }
 
-    private object DecodeMarshalerValue(MarshalerWireType wt)
+    /// <summary>
+    /// Decodes a marshaled value: with the codec registered for its wire name and kind,
+    /// or else, and when the codec cannot represent the value, as a
+    /// <see cref="GobEncoded"/> carrying the bytes and their kind.
+    /// </summary>
+    private object DecodeMarshalerValue(MarshalerWireType wt, string kind)
     {
         byte[] data = _buf.ReadBytes();
         string typeName = wt.Common.Name;
 
-        if (!_codecDecoders.TryGetValue(typeName, out var decode))
-            return new GobEncoded(typeName, data);
+        if (!_codecDecoders.TryGetValue(typeName, out var codec) || codec.Kind != kind)
+            return new GobEncoded(typeName, data, kind);
 
         try
         {
-            return decode(data);
+            return codec.Decode(data) ?? new GobEncoded(typeName, data, kind);
         }
         catch (Exception ex) when (ex is not GobException and not OutOfMemoryException)
         {
@@ -451,8 +464,12 @@ public sealed class GobDecoder
             return GobFieldType.Interface; // fallback
 
         if (wt.StructT != null) return GobFieldType.StructOf(SchemaFor(typeId, wt.StructT));
+        // A marshaler type keeps its name and kind, so a decoded value re-encodes as Go sent it.
+        if (wt.GobEncoderT != null) return GobFieldType.Marshaler(wt.GobEncoderT.Common.Name, MarshalerKinds.Gob);
+        if (wt.BinaryMarshalerT != null) return GobFieldType.Marshaler(wt.BinaryMarshalerT.Common.Name, MarshalerKinds.Binary);
+        if (wt.TextMarshalerT != null) return GobFieldType.Marshaler(wt.TextMarshalerT.Common.Name, MarshalerKinds.Text);
         if (wt.SliceT == null && wt.ArrayT == null && wt.MapT == null)
-            return GobFieldType.Bytes; // marshaler types
+            return GobFieldType.Interface; // no variant set: a value of it fails to decode
 
         // A slice, array or map type that contains itself (type S []S) cannot be
         // described by an immutable field type, so its inner occurrence is typed as
@@ -468,7 +485,7 @@ public sealed class GobDecoder
         return ft;
     }
 
-    // ── POCO population ────────────────────────────────────────────────────────
+    // ── Zero values ────────────────────────────────────────────────────────────
 
     private static object?[] PrePopulateFields(GobSchema schema)
     {
@@ -493,30 +510,4 @@ public sealed class GobDecoder
         MapType => new Dictionary<object, object?>(),
         _ => null
     };
-
-    [UnconditionalSuppressMessage("Trimming", "IL2067",
-        Justification = "Reflection fallback path. AOT users should use the source generator.")]
-    private static object PopulatePoco(
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor |
-                                    DynamicallyAccessedMemberTypes.PublicProperties)]
-        Type csType, GobSchema schema, object?[] fieldValues)
-    {
-        var instance = Activator.CreateInstance(csType)
-            ?? throw new GobDecodeException($"Cannot create instance of {csType.Name}.");
-
-        for (int i = 0; i < schema.Fields.Count; i++)
-        {
-            var (name, _) = schema.Fields[i];
-            var prop = csType.GetProperty(name);
-            if (prop == null || !prop.CanWrite) continue;
-            var value = fieldValues[i];
-            if (value != null)
-            {
-                try { prop.SetValue(instance, Convert.ChangeType(value, prop.PropertyType)); }
-                catch { /* type mismatch — skip */ }
-            }
-        }
-
-        return instance;
-    }
 }

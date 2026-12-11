@@ -39,9 +39,10 @@ It behaves like a read-only dictionary with string keys, and carries the Go type
 directly to Go's wire type ids.
 
 **`GobEncoded`** wraps the raw bytes of a Go type implementing `GobEncoder`,
-`BinaryMarshaler`, or `TextMarshaler` when no C# codec is registered for it. Inspect
-`.TypeName` and `.Data`, or register a codec to get a typed value instead — see
-[Codecs](codecs).
+`BinaryMarshaler`, or `TextMarshaler` when no C# codec is registered for it, or when
+the codec cannot represent the value. Inspect `.TypeName`, `.Kind` and `.Data`, or
+register a codec to get a typed value instead — see [Codecs](codecs). Either way it
+re-encodes to what Go sent.
 
 ## Type mapping
 

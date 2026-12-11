@@ -204,11 +204,22 @@ public class TypesTests
     // ── GobEncoded ────────────────────────────────────────────────────────────
 
     [Fact]
-    public void GobEncoded_StoresTypeNameAndData()
+    public void GobEncoded_StoresTypeNameDataAndKind()
     {
-        var enc = new GobEncoded("Time", new byte[] { 1, 2, 3 });
+        var enc = new GobEncoded("Time", new byte[] { 1, 2, 3 }, "gob");
         Assert.Equal("Time", enc.TypeName);
         Assert.Equal(new byte[] { 1, 2, 3 }, enc.Data);
+        Assert.Equal("gob", enc.Kind);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Gob")]
+    [InlineData("json")]
+    public void GobEncoded_RejectsAnUnknownKind(string kind)
+    {
+        var ex = Assert.Throws<ArgumentException>(() => new GobEncoded("Time", [1], kind));
+        Assert.Equal("kind", ex.ParamName);
     }
 
     // ── GobFieldTypeHelper — numeric type mapping variants ────────────────────

@@ -104,6 +104,26 @@ type Node struct {
 	Next *Node
 }
 
+// Event holds one value of each marshaler kind gob still sends: time.Time is a
+// GobEncoder and uuid.UUID a BinaryMarshaler.
+type Event struct {
+	Name string
+	At   time.Time
+	ID   uuid.UUID
+}
+
+// Timeline holds Events, so a stream of several re-encodes as one struct.
+type Timeline struct {
+	Events []Event
+}
+
+// eventJSON is an Event's sidecar: the time as Go formats it, with its offset in
+// seconds east of UTC, and the UUID as a string.
+func eventJSON(e Event) M {
+	_, offset := e.At.Zone()
+	return M{"Name": e.Name, "At": e.At.Format(time.RFC3339Nano), "Offset": offset, "ID": e.ID.String()}
+}
+
 // M is a convenience alias for building JSON sidecar maps.
 type M = map[string]interface{}
 
@@ -509,6 +529,36 @@ func main() {
 			"gob_type": "Node",
 			"value":    M{"Val": 1, "Next": M{"Val": 2, "Next": M{"Val": 3, "Next": nil}}},
 		})
+
+	// --- Marshaler values ---
+	// An Event with a non-UTC offset. Its nanoseconds are a multiple of 100, so a
+	// DateTimeOffset holds the time exactly and re-encodes it unchanged.
+	event := Event{
+		Name: "launch",
+		At:   time.Date(2009, time.November, 10, 23, 0, 0, 123456700, time.FixedZone("", 5*3600+30*60)),
+		ID:   testUUID,
+	}
+	gen(dir, "struct_event",
+		func(e *gob.Encoder) { must(e.Encode(event)) },
+		M{"type": "struct", "gob_type": "Event", "value": eventJSON(event)})
+
+	// Times Go encodes but a DateTimeOffset cannot hold: local mean time offsets,
+	// which are not whole minutes (Go writes these as version 2, 16 bytes), years
+	// outside 1 to 9999, and an offset beyond 14 hours.
+	timeline := Timeline{Events: []Event{
+		{Name: "amsterdam-lmt", At: time.Date(1900, 1, 1, 0, 0, 0, 0, time.FixedZone("LMT", 19*60+32)), ID: testUUID},
+		{Name: "dublin-lmt", At: time.Date(1880, 1, 1, 0, 0, 0, 0, time.FixedZone("LMT", -(25*60+21))), ID: testUUID},
+		{Name: "far-future", At: time.Date(20000, 1, 1, 0, 0, 0, 0, time.UTC), ID: testUUID},
+		{Name: "before-year-1", At: time.Date(-1, 1, 1, 0, 0, 0, 0, time.UTC), ID: testUUID},
+		{Name: "offset-15h", At: time.Date(2000, 1, 1, 0, 0, 0, 0, time.FixedZone("", 15*3600)), ID: testUUID},
+	}}
+	timelineJSON := make([]M, len(timeline.Events))
+	for i, e := range timeline.Events {
+		timelineJSON[i] = eventJSON(e)
+	}
+	gen(dir, "time_unrepresentable",
+		func(e *gob.Encoder) { must(e.Encode(timeline)) },
+		M{"type": "struct", "gob_type": "Timeline", "value": M{"Events": timelineJSON}})
 
 	fmt.Println("Done generating test data.")
 }

@@ -65,13 +65,15 @@ the whole point. These are the details that most often surprise people.
   restores wire fidelity.
 - **`time.Duration` precision.** `TimeSpan` has 100 ns tick precision; sub-tick
   nanoseconds are truncated on decode.
-- **`time.Time` offset narrowing.** Sub-minute offsets are truncated on encode.
+- **`time.Time` values `DateTimeOffset` cannot hold** (years outside 1 to 9999,
+  offsets beyond ±14 hours or not in whole minutes) decode as `GobEncoded`, which
+  re-encodes unchanged. See [Codecs](codecs).
 - **Zone name loss.** Go's IANA zone name does not survive a round-trip through
   `DateTimeOffset`.
 - **Semantic types are encoder-side only.** The decoder returns the underlying wire
   primitive; converting back is the caller's job. See [Schemas](schemas).
-- **Custom codecs are decode-side, and must be registered post-construction.** See
-  [Codecs](codecs).
+- **Custom codecs must be registered post-construction.** A codec passed to the
+  constructor is used only if it implements internal interfaces. See [Codecs](codecs).
 
 ## Performance
 

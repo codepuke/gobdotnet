@@ -13,7 +13,7 @@ public sealed class GobEncoder
     private readonly Dictionary<string, int> _schemaRegistry = new();
     private readonly HashSet<string> _structsInProgress = new(); // struct definitions being built
     private readonly Dictionary<CollectionKey, int> _collectionRegistry = new();
-    private readonly Dictionary<string, int> _marshalerRegistry = new();
+    private readonly Dictionary<(string Name, string Kind), int> _marshalerRegistry = new();
     private readonly Dictionary<string, (string GoName, GobSchema Schema)> _interfaceRegistry = new();
     private readonly Dictionary<string, IGobCodec> _codecs;
     private int _nextId = BootstrapTypeIds.FirstUserId;
@@ -120,12 +120,19 @@ public sealed class GobEncoder
             return;
         }
 
+        // Marshaled bytes carry their type's name and kind, and go out verbatim.
+        if (value is GobEncoded encoded)
+        {
+            EncodeMarshalerTopLevel(new MarshalerFieldType(encoded.TypeName, encoded.Kind), encoded);
+            return;
+        }
+
         // [GobStruct] POCO.
         var structAttr = declaredType.GetCustomAttribute<GobStructAttribute>();
-        if (structAttr != null)
+        if (structAttr != null && value != null)
         {
             var schema = GobSchema.For(declaredType);
-            EncodeStructValue(schema, name => declaredType.GetProperty(name)?.GetValue(value));
+            EncodeStructValue(schema, Poco.FieldGetter(value));
             return;
         }
 
@@ -186,15 +193,33 @@ public sealed class GobEncoder
     private void EncodeMarshalerTopLevel(MarshalerFieldType mf, object? value)
     {
         int typeId = EnsureMarshalerTypeDef(mf.GoTypeName, mf.MarshalerKind);
-        if (!_codecs.TryGetValue(mf.GoTypeName, out var codec) || codec is not ICodecObjectEncoder enc)
-            throw new GobEncodeException($"No encoder codec registered for marshaler type '{mf.GoTypeName}'. " +
-                $"Pass {nameof(DefaultCodecs)}.{nameof(DefaultCodecs.All)} to the encoder constructor.");
-        byte[] data = enc.EncodeObject(value!);
+        byte[] data = MarshalerBytes(mf, value);
         using var ms = new MemoryStream();
         var w = new GobWriter(ms);
         w.WriteUInt(0); // singleton wrapper (same as other non-struct top-level values)
         w.WriteBytes(data);
         EmitValueMessage(typeId, ms.ToArray());
+    }
+
+    /// <summary>
+    /// The marshaled bytes of a value of a marshaler type: a <see cref="GobEncoded"/>'s
+    /// own bytes, verbatim, or else what the type's codec makes of the value.
+    /// </summary>
+    private byte[] MarshalerBytes(MarshalerFieldType mf, object? value)
+    {
+        if (value is GobEncoded encoded)
+        {
+            // Go's decoder accepts the bytes only into a type with the matching unmarshaler.
+            if (encoded.Kind != mf.MarshalerKind)
+                throw new GobEncodeException(
+                    $"A GobEncoded of kind \"{encoded.Kind}\" cannot be written as marshaler type " +
+                    $"'{mf.GoTypeName}', of kind \"{mf.MarshalerKind}\".");
+            return encoded.Data;
+        }
+        if (!_codecs.TryGetValue(mf.GoTypeName, out var codec) || codec is not ICodecObjectEncoder enc)
+            throw new GobEncodeException($"No encoder codec registered for marshaler type '{mf.GoTypeName}'. " +
+                $"Pass {nameof(DefaultCodecs)}.{nameof(DefaultCodecs.All)} to the encoder constructor.");
+        return enc.EncodeObject(value!);
     }
 
     // ── Struct encoding ───────────────────────────────────────────────────────
@@ -250,10 +275,7 @@ public sealed class GobEncoder
 
         if (ft is MarshalerFieldType mf)
         {
-            if (!_codecs.TryGetValue(mf.GoTypeName, out var codec) || codec is not ICodecObjectEncoder enc)
-                throw new GobEncodeException($"No encoder codec registered for marshaler type '{mf.GoTypeName}'. " +
-                    $"Pass {nameof(DefaultCodecs)}.{nameof(DefaultCodecs.All)} to the encoder constructor.");
-            writer.WriteBytes(enc.EncodeObject(value!));
+            writer.WriteBytes(MarshalerBytes(mf, value));
             return;
         }
 
@@ -464,10 +486,12 @@ public sealed class GobEncoder
 
     private int EnsureMarshalerTypeDef(string goTypeName, string marshalerKind)
     {
-        if (_marshalerRegistry.TryGetValue(goTypeName, out int existing)) return existing;
+        if (_marshalerRegistry.TryGetValue((goTypeName, marshalerKind), out int existing)) return existing;
+        if (!MarshalerKinds.IsValid(marshalerKind))
+            throw new GobEncodeException($"Unknown marshaler kind '{marshalerKind}'.");
 
         int typeId = _nextId++;
-        _marshalerRegistry[goTypeName] = typeId;
+        _marshalerRegistry[(goTypeName, marshalerKind)] = typeId;
 
         var common = new CommonType(goTypeName, typeId);
         var wireType = marshalerKind switch
@@ -602,6 +626,6 @@ public sealed class GobEncoder
         GobObject go => name => go.TryGetValue(name, out var v) ? v : null,
         IDictionary<string, object?> dict => name => dict.TryGetValue(name, out var v) ? v : null,
         null => _ => null,
-        _ => name => container.GetType().GetProperty(name)?.GetValue(container)
+        _ => Poco.FieldGetter(container)
     };
 }

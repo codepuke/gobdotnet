@@ -90,7 +90,7 @@ gobdotnet is not yet published to NuGet. Add it to your solution as a project re
 
 **GobFieldType** is the type descriptor for a field: `GobFieldType.Int`, `GobFieldType.String`, `GobFieldType.SliceOf(...)`, etc. These correspond directly to Go's wire type IDs.
 
-**GobEncoded** wraps the raw bytes for a Go type implementing `GobEncoder`, `BinaryMarshaler`, or `TextMarshaler` when no C# codec is registered. Inspect `.TypeName` and `.Data`, or register a codec to get a typed value instead.
+**GobEncoded** wraps the raw bytes for a Go type implementing `GobEncoder`, `BinaryMarshaler`, or `TextMarshaler` when no C# codec is registered, or when the codec cannot represent the value. Inspect `.TypeName`, `.Kind` (`"gob"`, `"binary"` or `"text"`) and `.Data`, or register a codec to get a typed value instead. The encoder writes a `GobEncoded` back verbatim, so a decoded value always re-encodes to what Go sent.
 
 ---
 
@@ -159,6 +159,8 @@ while (dec.TryDecode<GobObject>(out var record))
 dec.Register<Point>("Point");                // map Go struct name → C# type
 dec.RegisterCodec("Time", TimeCodec.Instance);
 ```
+
+A registered class gets each field by Go field name (`[GobField(Name)]` honoured), converted to the property's type: integers to any integer type they fit, `double` to `float`, `time.Duration` nanoseconds to `TimeSpan`, slices to arrays and lists, maps to dictionaries, nested structs to the property's class. Fields the class lacks are skipped, as in Go. A value that cannot be converted throws `GobDecodeException` naming the property and both types.
 
 **Caller owns the stream.** `GobDecoder` does not implement `IDisposable`. `Decode()` throws `EndOfStreamException` when the stream is exhausted; `TryDecode` returns false instead.
 
@@ -336,14 +338,17 @@ var id        = (Guid)decoded["Id"]!;
 
 // Without DefaultCodecs.All, marshaler values decode as GobEncoded:
 var raw = Gob.Decode<GobObject>(bytes);
-var enc = (GobEncoded)raw["CreatedAt"]!;  // enc.TypeName == "Time", enc.Data == byte[15]
+var enc = (GobEncoded)raw["CreatedAt"]!;  // enc.TypeName == "Time", enc.Kind == "gob", enc.Data == byte[15]
 ```
+
+A decoded struct re-encodes to what Go sent, with or without codecs: its schema describes each marshaler field by name and kind (`GobFieldType.Marshaler("Time", "gob")`), and a `GobEncoded` value is written back verbatim. Go's decoder accepts the bytes only into a type with the matching unmarshaler, so the kind must match the field's.
 
 **TimeCodec** (`DefaultCodecs.All["Time"]`):
 - Decodes Go `time.Time` → `DateTimeOffset`. UTC times decode with `TimeSpan.Zero` offset.
 - Encodes `DateTimeOffset` → Go `time.Time` wire format (15 bytes, version 1).
+- **Exact:** accepts exactly what Go's `UnmarshalBinary` accepts, version 1 at 15 bytes or version 2 (sub-minute offsets) at 16; anything else is a `GobDecodeException`.
+- **Out of range:** a well-formed time a `DateTimeOffset` cannot hold (a year outside 1 to 9999, an offset beyond ±14 hours or not in whole minutes, such as local mean time) decodes as the `GobEncoded` Go sent, which re-encodes unchanged. `TimeCodec.Instance.TryDecode` returns `false` for one.
 - **Precision:** `DateTimeOffset` has 100 ns tick precision; sub-tick nanoseconds from Go are truncated on decode.
-- **Offset narrowing:** The wire format stores whole minutes only. Sub-minute offsets are silently truncated on encode (real-world time zones are always whole minutes).
 - **Zone name loss:** Go's IANA zone name (e.g., `"America/New_York"`) cannot be stored in `DateTimeOffset`; only the numeric offset survives.
 
 **GuidCodec** (`DefaultCodecs.All["UUID"]`):
@@ -432,6 +437,8 @@ dec.RegisterCodec("MyType", new MyTypeCodec());
 > **Note:** Codecs passed via the constructor dictionary use internal interfaces (`ICodecObjectDecoder` / `ICodecObjectEncoder`). If your codec implements only `IGobCodec<T>` (the public interface), use `RegisterCodec<T>()` after construction: the decoder then calls your `Decode`, and the encoder wraps the codec so your `Encode` is reachable too. Codecs registered via the constructor that don't implement the internal interfaces will return `GobEncoded` on decode and throw `GobEncodeException` on encode.
 >
 > On the encode side, describe the field as `GobFieldType.Marshaler("MyType", "binary")` in a `GobSchema` so the encoder knows to route the value through the codec.
+>
+> A codec decodes only values of its `MarshalerType`: a value with the same name but another kind decodes as `GobEncoded`.
 
 ---
 
@@ -573,7 +580,7 @@ Measured on Apple M3 Max, .NET 10.0.5, BenchmarkDotNet short job. Compared again
 - **No `BigInteger`.** Throws `GobEncodeException` at schema derivation — fail-loud.
 - **Array length not preserved on decode.** Go `[3]int` decodes to `object?[3]`; the fixed-length annotation is lost (re-encoding with `GobFieldType.ArrayOf` restores wire fidelity).
 - **`time.Duration` precision.** `TimeSpan` has 100 ns tick precision; sub-tick nanoseconds are truncated on decode.
-- **`time.Time` offset narrowing.** Sub-minute offsets are truncated on encode (real-world time zones are whole minutes).
+- **`time.Time` values `DateTimeOffset` cannot hold** (years outside 1 to 9999, offsets beyond ±14 hours or not in whole minutes) decode as `GobEncoded`, which re-encodes unchanged.
 - **Zone name loss.** Go's IANA zone name does not survive a round-trip through `DateTimeOffset`.
 - **Semantic type decode is encoder-side only.** The decoder returns the underlying wire primitive (`long`, `ulong`, `double`, or `string`); callers convert back to the semantic type themselves.
 - **Custom codecs via constructor don't call `Decode`.** Pass a non-built-in codec via the `codecs` constructor parameter and the value returns as `GobEncoded`. Use `RegisterCodec<T>()` post-construction for typed decoding.

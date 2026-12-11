@@ -473,6 +473,56 @@ public class GoVerifyTests
         }
     }
 
+    // ── Marshaler values decoded from Go and re-encoded ─────────────────────
+
+    private static void AssertSameJson(JsonElement expected, JsonElement actual) =>
+        Assert.Equal(expected.GetRawText(), JsonSerializer.Serialize(actual));
+
+    private static JsonElement Normalize(JsonElement e) =>
+        JsonDocument.Parse(JsonSerializer.Serialize(SortedJson(e))).RootElement;
+
+    // Object members in name order, so two JSON documents compare by content.
+    private static object? SortedJson(JsonElement e) => e.ValueKind switch
+    {
+        JsonValueKind.Object => new SortedDictionary<string, object?>(
+            e.EnumerateObject().ToDictionary(p => p.Name, p => SortedJson(p.Value)), StringComparer.Ordinal),
+        JsonValueKind.Array => e.EnumerateArray().Select(SortedJson).ToList(),
+        _ => e,
+    };
+
+    [SkippableTheory]
+    [InlineData("struct_event", false)]
+    [InlineData("struct_event", true)]
+    [InlineData("time_unrepresentable", false)]
+    [InlineData("time_unrepresentable", true)]
+    public void GoVerify_MarshalerFields_DecodedAndReencoded(string fixture, bool codecs)
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // Go's Event{Name string; At time.Time; ID uuid.UUID}, decoded and encoded again,
+        // with the default codecs (DateTimeOffset and Guid, or GobEncoded for a time
+        // DateTimeOffset cannot hold) and without (GobEncoded throughout).
+        var codecSet = codecs ? DefaultCodecs.All : null;
+        var value = Gob.Decode<GobObject>(File.ReadAllBytes(
+            Path.Combine(AppContext.BaseDirectory, "testdata", fixture + ".gob")), codecSet);
+
+        var result = RunGoVerify(fixture, Gob.Encode<object>(value, codecSet));
+
+        AssertSameJson(Normalize(MarshalerTests.Sidecar(fixture)), Normalize(result));
+    }
+
+    [SkippableFact]
+    public void GoVerify_TopLevelGobEncoded()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        var time = Gob.Decode<GobEncoded>(File.ReadAllBytes(
+            Path.Combine(AppContext.BaseDirectory, "testdata", "scalar_time.gob")));
+
+        var result = RunGoVerify("scalar_time", Gob.Encode(time));
+        Assert.Equal(1257894000L, result.GetProperty("unix").GetInt64());
+    }
+
     [SkippableFact]
     public void GoVerify_RecursiveType_DecodedAndReencoded()
     {
