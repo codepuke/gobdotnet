@@ -430,6 +430,34 @@ func run(testName string, data []byte) {
 		}
 		writeOK(out)
 
+	// Interface values of every kind of concrete type, each reported with its Go
+	// type: a top-level []any, then any further top-level values in the stream,
+	// each decoded into an any (a top-level interface value).
+	case "interface_values":
+		dec := gob.NewDecoder(bytes.NewReader(data))
+		var elems []any
+		if err := dec.Decode(&elems); err != nil {
+			writeErr(fmt.Sprintf("decode []any: %v", err))
+			return
+		}
+		for {
+			var v any
+			err := dec.Decode(&v)
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				writeErr(fmt.Sprintf("decode top-level value %d: %v", len(elems), err))
+				return
+			}
+			elems = append(elems, v)
+		}
+		out := make([]any, len(elems))
+		for i, e := range elems {
+			out[i] = map[string]any{"type": fmt.Sprintf("%T", e), "value": tagged(reflect.ValueOf(e))}
+		}
+		writeOK(out)
+
 	case "wrapper":
 		v, err := decode[Wrapper](data)
 		if err != nil {
@@ -550,6 +578,10 @@ func main() {
 	gob.Register(Inner{})
 	gob.Register(Mid{})
 	gob.Register(Bag{})
+	// Go registers the basic types and slices of them itself, but not maps or
+	// []any: the interface_values case needs these.
+	gob.Register(map[string]int{})
+	gob.Register([]any{})
 
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: go_verify <test_name>")

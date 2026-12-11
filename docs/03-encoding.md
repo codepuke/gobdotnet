@@ -91,6 +91,58 @@ manual `Register()` call is needed for those.
 > This is distinct from marshaler type names, which are unqualified on the wire
 > (`"Time"`, `"UUID"`) because Go derives them from `reflect.Type.Name()`.
 
+### Values of other types: `GobInterface`
+
+A `GobObject` or `[GobStruct]` value names its own Go type. A value of any other type
+does not, since a C# `long` could be Go's `int`, `int64` or a named type, so wrap it in
+a `GobInterface`, which gives the Go name, the wire type and the value:
+
+```csharp
+var schema = new GobSchema("Container", ("Value", GobFieldType.Interface));
+
+enc.Encode(new Dictionary<string, object?>
+{
+    ["Value"] = new GobInterface("int", GobFieldType.Int, 42L),
+}, schema);
+
+// A map in an interface. The Go reader must gob.Register(map[string]int{}).
+var counts = new GobInterface("map[string]int",
+    GobFieldType.MapOf(GobFieldType.String, GobFieldType.Int),
+    new Dictionary<string, long> { ["x"] = 1 });
+enc.Encode(new Dictionary<string, object?> { ["Value"] = counts }, schema);
+
+// At the top level it is a top-level interface value: in Go, var v any; dec.Decode(&v).
+enc.Encode(new GobInterface("string", GobFieldType.String, "hello"));
+```
+
+A `GobInterface` goes anywhere an interface value does: an interface field, an element
+or key of a `[]any` or `map[any]V`, or the value of another `GobInterface`. It accepts
+a struct too (`new GobInterface("main.Point", GobFieldType.StructOf(pointSchema),
+fields)`), which encodes exactly as the `GobObject` would.
+
+Go's decoder finds the concrete type by name, so the name must be the one it is
+registered under: `reflect.Type.String()` for a type with no name, and the
+package-qualified name for a named type. Go registers the basic types and slices of
+them itself; the Go reader must `gob.Register` anything else, or decoding fails with
+"name not registered for interface".
+
+| Go type | `GoName` | `GobFieldType` | Go registers it? |
+|---|---|---|---|
+| `int` | `"int"` | `Int` | yes |
+| `string` | `"string"` | `String` | yes |
+| `float64` | `"float64"` | `Float` | yes |
+| `bool` | `"bool"` | `Bool` | yes |
+| `[]int` | `"[]int"` | `SliceOf(Int)` | yes |
+| `[]string` | `"[]string"` | `SliceOf(String)` | yes |
+| `[]byte` | `"[]uint8"` | `Bytes` | yes |
+| `map[string]int` | `"map[string]int"` | `MapOf(String, Int)` | no: `gob.Register(map[string]int{})` |
+| `[]any` | `"[]interface {}"` | `SliceOf(Interface)` | no: `gob.Register([]any{})` |
+| `Point` in package `main` | `"main.Point"` | `StructOf(pointSchema)` | no: `gob.Register(Point{})` |
+
+A decoded interface value does not keep its Go name, so to re-encode a decoded struct
+whose interface field holds a number, string, slice or map, wrap that value in a
+`GobInterface`.
+
 ## Errors
 
 ```csharp

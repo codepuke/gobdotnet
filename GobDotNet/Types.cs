@@ -178,6 +178,50 @@ public sealed class GobSchema
 }
 
 /// <summary>
+/// A value for a Go interface (<c>any</c>) whose concrete type the encoder cannot
+/// work out from the C# value alone: a number, string, slice or map, or a struct
+/// under a name of your choosing. Go's decoder looks the concrete type up by
+/// <see cref="GoName"/>, which must be the name it is registered under: for a type
+/// with no name that is <c>reflect.Type.String()</c>, such as <c>int</c>,
+/// <c>string</c>, <c>float64</c>, <c>[]int</c>, <c>[]uint8</c> (for <c>[]byte</c>) or
+/// <c>map[string]int</c>, and for a named type its package-qualified name, such as
+/// <c>main.Point</c>. Go registers the basic types and slices of them itself; any other
+/// type, maps included, the Go reader must <c>gob.Register</c>.
+/// </summary>
+/// <remarks>
+/// Use it wherever an interface value goes: an <see cref="GobFieldType.Interface"/>
+/// field, an element or key of an interface slice or map, another
+/// <see cref="GobInterface"/>'s value, or the top-level value, which then goes out as a
+/// top-level interface value, as Go's <c>Encode(&amp;x)</c> with <c>x any</c> sends. A
+/// <see cref="GobObject"/> or <c>[GobStruct]</c> value in an interface needs no wrapper.
+/// A <see langword="null"/> <see cref="Value"/> sends the type's zero value.
+/// </remarks>
+public sealed class GobInterface
+{
+    /// <summary>The name Go's decoder looks the concrete type up by, such as <c>int</c> or <c>main.Point</c>.</summary>
+    public string GoName { get; }
+
+    /// <summary>The concrete type's wire type.</summary>
+    public GobFieldType Type { get; }
+
+    /// <summary>The concrete value, encoded as <see cref="Type"/>.</summary>
+    public object? Value { get; }
+
+    public GobInterface(string goName, GobFieldType type, object? value)
+    {
+        ArgumentNullException.ThrowIfNull(goName);
+        ArgumentNullException.ThrowIfNull(type);
+        if (goName.Length == 0)
+            throw new ArgumentException("An interface value's Go name cannot be empty: that is a nil interface.", nameof(goName));
+        GoName = goName;
+        Type = type;
+        Value = value;
+    }
+
+    public override string ToString() => $"{GoName}({Value})";
+}
+
+/// <summary>
 /// The marshaled bytes of a Go value whose type implements <c>GobEncoder</c>,
 /// <c>BinaryMarshaler</c> or <c>TextMarshaler</c>, as they travel on the wire. The
 /// decoder returns one when no codec is registered for the type, or when the codec

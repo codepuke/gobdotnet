@@ -487,6 +487,92 @@ public class GoVerifyTests
         Assert.Equal(2, map.GetProperty("{1 2}").GetInt64());
     }
 
+    [SkippableFact]
+    public void GoVerify_NilAndStringMapKeys()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // map[any]int{nil: 1, "a": 2}, and the fixture Go wrote, decoded and re-encoded.
+        var data = Gob.Encode(new Dictionary<object, long>
+        {
+            [GobNil.Value] = 1,
+            [new GobInterface("string", GobFieldType.String, "a")] = 2,
+        });
+        var map = RunGoVerify("map_nil_key", data);
+        Assert.Equal(1, map.GetProperty("<nil>").GetInt64());
+        Assert.Equal(2, map.GetProperty("a").GetInt64());
+
+        var decoded = Gob.Decode<Dictionary<object, object?>>(File.ReadAllBytes(
+            Path.Combine(AppContext.BaseDirectory, "testdata", "map_nil_key.gob")));
+        var again = decoded.ToDictionary(
+            kv => kv.Key is string s ? new GobInterface("string", GobFieldType.String, s) : kv.Key,
+            kv => (long)kv.Value!);
+        map = RunGoVerify("map_nil_key", Gob.Encode(again));
+        Assert.Equal(1, map.GetProperty("<nil>").GetInt64());
+        Assert.Equal(2, map.GetProperty("a").GetInt64());
+    }
+
+    // ── Non-struct interface values ──────────────────────────────────────────
+
+    [SkippableFact]
+    public void GoVerify_GobInterface_EveryKindOfConcreteType()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        var point = GobInterfaceTests.PointSchema;
+        var stream = new MemoryStream();
+        var enc = new GobEncoder(stream);
+        // A top-level []any of interface values, then top-level interface values.
+        enc.Encode(new List<object?>
+        {
+            new GobInterface("int", GobFieldType.Int, 42L),
+            new GobInterface("string", GobFieldType.String, "hi"),
+            new GobInterface("float64", GobFieldType.Float, 3.0),
+            new GobInterface("bool", GobFieldType.Bool, true),
+            new GobInterface("[]int", GobFieldType.SliceOf(GobFieldType.Int), new long[] { 1, 2, 3 }),
+            new GobInterface("[]string", GobFieldType.SliceOf(GobFieldType.String), new[] { "a", "b" }),
+            new GobInterface("[]uint8", GobFieldType.Bytes, new byte[] { 0xca, 0xfe }),
+            new GobInterface("map[string]int", GobFieldType.MapOf(GobFieldType.String, GobFieldType.Int),
+                new Dictionary<string, long> { ["x"] = 1 }),
+            new GobObject("main.Point", point, [new("X", 1L), new("Y", 2L)]),
+            new GobInterface("main.Point", GobFieldType.StructOf(point), new Dictionary<string, object?> { ["X"] = 3L }),
+            new GobInterface("[]interface {}", GobFieldType.SliceOf(GobFieldType.Interface), new object?[]
+            {
+                new GobInterface("int", GobFieldType.Int, 7L),
+                new GobInterface("[]interface {}", GobFieldType.SliceOf(GobFieldType.Interface), new object?[]
+                {
+                    new GobInterface("string", GobFieldType.String, "deep"),
+                }),
+            }),
+        });
+        enc.Encode(new GobInterface("int", GobFieldType.Int, 5L));
+        enc.Encode(new GobInterface("map[string]int", GobFieldType.MapOf(GobFieldType.String, GobFieldType.Int),
+            new Dictionary<string, long> { ["top"] = 9 }));
+        enc.Encode(new GobInterface("main.Point", GobFieldType.StructOf(point), new Dictionary<string, object?> { ["Y"] = 4L }));
+
+        var result = RunGoVerify("interface_values", stream.ToArray());
+
+        var expected = """
+            [
+              {"type":"int","value":42},
+              {"type":"string","value":"hi"},
+              {"type":"float64","value":3},
+              {"type":"bool","value":true},
+              {"type":"[]int","value":[1,2,3]},
+              {"type":"[]string","value":["a","b"]},
+              {"type":"[]uint8","value":[202,254]},
+              {"type":"map[string]int","value":{"x":1}},
+              {"type":"main.Point","value":{"X":1,"Y":2,"gob_type":"Point"}},
+              {"type":"main.Point","value":{"X":3,"Y":0,"gob_type":"Point"}},
+              {"type":"[]interface {}","value":[7,["deep"]]},
+              {"type":"int","value":5},
+              {"type":"map[string]int","value":{"top":9}},
+              {"type":"main.Point","value":{"X":0,"Y":4,"gob_type":"Point"}}
+            ]
+            """;
+        AssertSameJson(Normalize(JsonDocument.Parse(expected).RootElement), Normalize(result));
+    }
+
     // ── Marshaler values decoded from Go and re-encoded ─────────────────────
 
     private static void AssertSameJson(JsonElement expected, JsonElement actual) =>

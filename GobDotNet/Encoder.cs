@@ -107,6 +107,18 @@ public sealed class GobEncoder
 
     private void EncodeTopLevel(object? value, Type declaredType)
     {
+        // A top-level interface value, as Go's Encode(&x) with x any: the interface
+        // type's ID, the singleton wrapper, then the interface value itself.
+        if (value is GobInterface iface)
+        {
+            EmitValueMessage(BootstrapTypeIds.Interface, w =>
+            {
+                w.WriteUInt(0);
+                EncodeInterfaceValue(iface, w);
+            });
+            return;
+        }
+
         // Scalars — emit bootstrap type message with singleton wrapper.
         int? bsId = GetBootstrapTypeIdForCSharpType(declaredType);
         if (bsId.HasValue)
@@ -253,6 +265,11 @@ public sealed class GobEncoder
 
     private void EncodeFieldValue(GobFieldType ft, object? value, GobWriter writer)
     {
+        if (value is GobInterface iface && ft is not PrimitiveType { BootstrapId: BootstrapTypeIds.Interface })
+            throw new GobEncodeException(
+                $"The GobInterface {iface.GoName} can only be written where an interface value goes: " +
+                "declare the field, element or key as GobFieldType.Interface.");
+
         if (ft is PrimitiveType p)
         {
             switch (p.BootstrapId)
@@ -369,35 +386,50 @@ public sealed class GobEncoder
         }
 
         string goName;
-        GobSchema schema;
+        GobFieldType type;
+        object? concrete = value;
 
-        if (value is GobObject go)
+        if (value is GobInterface iface)
+        {
+            goName = iface.GoName;
+            type = iface.Type;
+            concrete = iface.Value;
+        }
+        else if (value is GobObject go)
         {
             goName = go.GobType;
-            schema = go.Schema;
+            type = GobFieldType.StructOf(go.Schema);
         }
         else
         {
             var attr = value.GetType().GetCustomAttribute<GobStructAttribute>()
                 ?? throw new GobEncodeException(
-                    $"Interface value type {value.GetType().Name} has no [GobStruct] attribute.");
+                    $"Interface value type {value.GetType().Name} has no [GobStruct] attribute. Wrap a " +
+                    $"value of any other type in a {nameof(GobInterface)}, which names its Go type.");
             goName = attr.GoTypeName;
-            schema = GobSchema.For(value.GetType());
+            type = GobFieldType.StructOf(GobSchema.For(value.GetType()));
         }
 
         writer.WriteString(goName);
 
         var savedTarget = _defTarget;
         _defTarget = writer;
-        int typeId = EnsureStructTypeDef(schema);
+        int typeId = GetOrAllocateTypeId(type);
         _defTarget = savedTarget;
 
         writer.WriteInt(typeId);
 
         var data = new MemoryStream();
+        var dataWriter = new GobWriter(data);
         var savedSink = _sink;
         _sink = writer;
-        EncodeStructPayload(schema, MakeFieldGetter(value), new GobWriter(data)); // structs need no singleton wrapper
+        if (type is StructType st)
+            EncodeStructPayload(st.Schema, MakeFieldGetter(concrete), dataWriter); // structs need no singleton wrapper
+        else
+        {
+            dataWriter.WriteUInt(0); // singleton wrapper
+            EncodeFieldValue(type, concrete, dataWriter);
+        }
         _sink = savedSink;
 
         FlushChunk(data, writer);
@@ -597,6 +629,7 @@ public sealed class GobEncoder
     private static bool IsZeroValue(GobFieldType ft, object? value)
     {
         if (value is null or GobNil) return true;
+        if (value is GobInterface) return false; // written, or rejected, by EncodeFieldValue
         if (ft is PrimitiveType p) return p.BootstrapId switch
         {
             BootstrapTypeIds.Bool    => value is false,

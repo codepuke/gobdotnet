@@ -404,6 +404,30 @@ enc.Encode(new Dictionary<string, object?> { ["Name"] = "hello", ["Value"] = poi
 
 Types annotated with `[GobStruct]` are auto-registered by the source generator — no manual `Register()` call is needed for those types.
 
+### Values of other types: `GobInterface`
+
+A value that is not a struct does not name its Go type (a C# `long` could be Go's `int`, `int64` or a named type), so wrap it in a `GobInterface(goName, type, value)`:
+
+```csharp
+var schema = new GobSchema("Container", ("Value", GobFieldType.Interface));
+
+enc.Encode(new Dictionary<string, object?>
+{
+    ["Value"] = new GobInterface("int", GobFieldType.Int, 42L),
+}, schema);
+
+// A map in an interface. The Go reader must gob.Register(map[string]int{}).
+var counts = new GobInterface("map[string]int",
+    GobFieldType.MapOf(GobFieldType.String, GobFieldType.Int),
+    new Dictionary<string, long> { ["x"] = 1 });
+enc.Encode(new Dictionary<string, object?> { ["Value"] = counts }, schema);
+
+// At the top level it is a top-level interface value: in Go, var v any; dec.Decode(&v).
+enc.Encode(new GobInterface("string", GobFieldType.String, "hello"));
+```
+
+It goes anywhere an interface value does (an interface field, an element or key of a `[]any` or `map[any]V`, another `GobInterface`'s value) and accepts structs too. The name is the one Go's decoder looks the type up by: `reflect.Type.String()` for a type with no name (`"int"`, `"string"`, `"float64"`, `"[]int"`, `"[]uint8"` for `[]byte`, `"map[string]int"`, `"[]interface {}"`) and the package-qualified name for a named type (`"main.Point"`). Go registers the basic types and slices of them itself; the Go reader must `gob.Register` anything else, maps included, or decoding fails with "name not registered for interface". A decoded interface value does not keep its Go name, so re-encoding a decoded struct whose interface field holds a non-struct value needs the value wrapped.
+
 ---
 
 ## Custom Codecs

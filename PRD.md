@@ -302,6 +302,30 @@ Go's `map[any]int{nil: 1}` is valid gob. The decoder puts `GobNil.Value` where t
 key was, and the encoder writes `GobNil.Value` as a nil interface wherever an
 interface value goes (as a struct field it is a zero value, and omitted).
 
+### GobInterface
+
+```csharp
+/// <summary>A value for a Go interface, with the concrete type's Go name and wire type.</summary>
+public sealed class GobInterface
+{
+    public string GoName { get; }        // e.g. "int", "[]uint8", "map[string]int", "main.Point"
+    public GobFieldType Type { get; }
+    public object? Value { get; }
+
+    public GobInterface(string goName, GobFieldType type, object? value);
+}
+```
+
+A struct in an interface names its own Go type (`GobObject.GobType`, `[GobStruct]`); a
+number, string, slice or map does not, since a C# `long` could be Go's `int`, `int64`
+or a named type. `GobInterface` names it. Go's decoder looks the name up in its
+registry: `reflect.Type.String()` for a type with no name (`int`, `string`,
+`float64`, `[]int`, `[]uint8` for `[]byte`, `map[string]int`, `[]interface {}`) and
+the package-qualified name for a named type. Go pre-registers the basic types and
+slices of them, but not maps: a Go reader must `gob.Register(map[string]int{})`. It
+accepts structs too, and at the top level it is a top-level interface value (type ID
+8), as Go's `Encode(&x)` with `x any` sends.
+
 ### GobEncoded
 
 ```csharp
@@ -1006,8 +1030,9 @@ _outerWriter.WriteRaw(payload);
 
 **Interface field encoding** mirrors Go's `encodeInterface`:
 
-1. Get concrete type name (from `GobObject.GobType` or `[GobStruct]` attribute).
-   `WriteString(goName)` — fully qualified Go type name.
+1. Get concrete type name and wire type: from a `GobInterface`'s `GoName` and `Type`,
+   or for a struct from `GobObject.GobType` or the `[GobStruct]` attribute.
+   `WriteString(goName)` — the name Go registered the type under.
 2. Define the concrete type if the stream has not seen it. Each definition is
    appended (`-id` + wire type) to the buffer holding the interface, and that buffer is
    then flushed into the enclosing sink as `uint length` + bytes. At the top level the
@@ -1015,9 +1040,13 @@ _outerWriter.WriteRaw(payload);
    next one. Inside another interface's concrete value, the sink is that interface's
    buffer, so the flush becomes a delimited chunk.
 3. `WriteInt(typeId)` — the concrete type ID.
-4. Encode the concrete struct payload into a buffer of its own (with this interface's
-   buffer as the sink for any nested definitions), then write `uint length` + bytes.
-   No singleton wrapper: the concrete type is a struct.
+4. Encode the concrete value into a buffer of its own (with this interface's buffer as
+   the sink for any nested definitions), then write `uint length` + bytes. A struct
+   payload has no singleton wrapper; any other value has one (`0x00` + value).
+
+A top-level `GobInterface` is a top-level interface value, as Go's `Encode(&x)` with
+`x any` sends: a value message with type ID 8, the singleton delta, then the interface
+value as above.
 
 A recursive schema (a decoded `GobObject` whose field type refers back to its own
 schema) reserves its type ID when the cycle is found and sends the definition once its
@@ -1412,6 +1441,7 @@ Benchmarks run on every release candidate to catch performance regressions. Resu
 
 Documented limitations (equivalent to those in the Python port plus C#-specific items):
 
+- **Non-struct interface values need a `GobInterface`.** A decoded interface value does not keep its Go name, so re-encoding a decoded struct whose interface field holds a number, string, slice or map needs the value wrapped in a `GobInterface` naming the Go type.
 - **`interface{}` encoding requires type registration.** For Go→C# decoding, `Register()` is not needed — the gob stream embeds inline type definitions. However, for C#→C# or C#→Go encoding of interface fields, call `encoder.Register(goName, schema)` so the encoder knows the concrete type's schema. `[GobStruct]`-decorated classes are auto-registered via the source generator and do not require explicit `Register()` calls.
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model pointers.
 - **No channel, function, or unexported fields.** Go's `encoding/gob` rejects these; gobdotnet follows suit.
