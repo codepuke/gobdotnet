@@ -20,6 +20,19 @@ public sealed class GobDecoder
     /// </summary>
     internal const int MaxMessageLength = 1 << 30;
 
+    /// <summary>
+    /// Struct fields a decoder may fill in before it has read any input. Go omits zero
+    /// fields, so a struct value of thousands of fields can take two bytes, and every
+    /// field still becomes a slot holding its zero value. Each decoded struct value
+    /// spends its declared field count from a budget that starts here and grows by
+    /// <see cref="FieldBudgetPerByte"/> for every byte read, so the fields a stream
+    /// decodes to stay in proportion to its size.
+    /// </summary>
+    internal const long InitialFieldBudget = 1 << 20;
+
+    /// <summary>How much each byte read adds to the field budget.</summary>
+    internal const long FieldBudgetPerByte = 64;
+
     // encoding/gob caps an interface's concrete type name at 1024 bytes.
     private const int MaxInterfaceNameLength = 1024;
 
@@ -39,6 +52,8 @@ public sealed class GobDecoder
     private readonly GobBuffer _buf = new();
     private readonly Dictionary<int, WireType?> _typeRegistry = new();
     private readonly Dictionary<int, GobSchema> _schemas = new();
+    // Each struct type's zero value, built once per type.
+    private readonly Dictionary<int, StructTemplate> _templates = new();
     // Types whose schema or field type is being built. Left non-empty only when an
     // exception abandoned a build, whose unfinished schemas are then discarded. (No
     // catch or finally blocks in the recursion: handling an exception at every level of
@@ -56,6 +71,9 @@ public sealed class GobDecoder
     // has read. Every element takes at least one byte, so a genuine value never needs
     // more, and a forged count cannot allocate beyond the input, however deeply nested.
     private long _allocBudget;
+    // Struct fields the decoder may still fill in, over its whole life. See
+    // InitialFieldBudget.
+    private long _fieldBudget = InitialFieldBudget;
 
     /// <summary>
     /// What to do with a string (a value, or a name in a type definition) that is not
@@ -131,6 +149,7 @@ public sealed class GobDecoder
             if (_typesInProgress.Count > 0)
             {
                 _schemas.Clear();
+                _templates.Clear();
                 _typesInProgress.Clear();
             }
             int typeId = DecodeTypeSequence(isInterface: false);
@@ -187,6 +206,7 @@ public sealed class GobDecoder
             throw new GobDecodeException($"Gob message length {length} exceeds the {MaxMessageLength}-byte limit.");
         _buf.Load(_reader.ReadMessageBody((int)length));
         _allocBudget += (long)length;
+        _fieldBudget += FieldBudgetPerByte * (long)length;
         return true;
     }
 
@@ -317,8 +337,10 @@ public sealed class GobDecoder
 
     private object DecodeStruct(int typeId, StructWireType wt)
     {
+        SpendFieldBudget(wt);
         var schema = SchemaFor(typeId, wt);
-        var fields = PrePopulateFields(schema);
+        var template = TemplateFor(typeId, schema);
+        var fields = template.NewValue();
 
         // Like encoding/gob, a struct ends at a zero delta or at the end of the message.
         int fieldIndex = -1;
@@ -328,10 +350,22 @@ public sealed class GobDecoder
         string typeName = wt.Common.Name;
         if (_typeMap.TryGetValue(typeName, out var csType))
             return Poco.Populate(csType,
-                fields.Select((v, i) => new KeyValuePair<string, object?>(schema.Fields[i].Name, v)));
+                fields.Select((v, i) => new KeyValuePair<string, object?>(template.Index.Names[i], v)));
 
-        return new GobObject(typeName, schema,
-            fields.Select((v, i) => new KeyValuePair<string, object?>(schema.Fields[i].Name, v)));
+        return new GobObject(typeName, schema, template.Index, fields);
+    }
+
+    private void SpendFieldBudget(StructWireType wt)
+    {
+        int count = wt.Fields.Count;
+        if (count > _fieldBudget)
+            throw new GobDecodeException(
+                $"Gob stream holds more struct fields than its size allows: a value of the " +
+                $"{count}-field struct type \"{wt.Common.Name}\" would take the decoder past " +
+                $"{InitialFieldBudget:N0} fields plus {FieldBudgetPerByte} per byte read. Go " +
+                "omits zero fields, so each field takes no bytes, but each decodes to a value; " +
+                "a stream of wide structs that carry next to no data is malformed or hostile.");
+        _fieldBudget -= count;
     }
 
     /// <summary>
@@ -500,27 +534,72 @@ public sealed class GobDecoder
 
     // ── Zero values ────────────────────────────────────────────────────────────
 
-    private static object?[] PrePopulateFields(GobSchema schema)
+    private StructTemplate TemplateFor(int typeId, GobSchema schema)
     {
-        var result = new object?[schema.Fields.Count];
-        for (int i = 0; i < schema.Fields.Count; i++)
-            result[i] = ZeroValueOf(schema.Fields[i].Type);
-        return result;
+        if (_templates.TryGetValue(typeId, out var template)) return template;
+        template = new StructTemplate(schema);
+        _templates[typeId] = template;
+        return template;
     }
 
-    private static object? ZeroValueOf(GobFieldType type) => type switch
+    /// <summary>
+    /// A struct type's zero value, built once: the field names and their positions,
+    /// shared by every value of the type, and each field's zero. Immutable zeros are
+    /// boxed once and copied by reference; a slice or map field gets a new, empty
+    /// collection in every value, since a caller may change it.
+    /// </summary>
+    private sealed class StructTemplate
     {
-        PrimitiveType p when p.BootstrapId == BootstrapTypeIds.Bool => (object)false,
-        PrimitiveType p when p.BootstrapId == BootstrapTypeIds.Int => 0L,
-        PrimitiveType p when p.BootstrapId == BootstrapTypeIds.UInt => 0UL,
-        PrimitiveType p when p.BootstrapId == BootstrapTypeIds.Float => 0.0,
-        PrimitiveType p when p.BootstrapId == BootstrapTypeIds.Complex => Complex.Zero,
-        PrimitiveType p when p.BootstrapId == BootstrapTypeIds.String => "",
-        PrimitiveType p when p.BootstrapId == BootstrapTypeIds.Bytes => Array.Empty<byte>(),
-        PrimitiveType p when p.BootstrapId == BootstrapTypeIds.Interface => null,
-        SliceType => new List<object?>(),
-        ArrayType => Array.Empty<object?>(),
-        MapType => new Dictionary<object, object?>(),
-        _ => null
-    };
+        public FieldIndex Index { get; }
+        private readonly object?[] _zeros;
+        private readonly int[] _slices;
+        private readonly int[] _maps;
+
+        private static readonly object False = false;
+        private static readonly object ZeroInt = 0L;
+        private static readonly object ZeroUInt = 0UL;
+        private static readonly object ZeroFloat = 0.0;
+        private static readonly object ZeroComplex = Complex.Zero;
+
+        public StructTemplate(GobSchema schema)
+        {
+            var fields = schema.Fields;
+            Index = new FieldIndex(fields.Select(f => f.Name).ToArray());
+            _zeros = new object?[fields.Count];
+            var slices = new List<int>();
+            var maps = new List<int>();
+            for (int i = 0; i < fields.Count; i++)
+            {
+                switch (fields[i].Type)
+                {
+                    case SliceType: slices.Add(i); break;
+                    case MapType: maps.Add(i); break;
+                    default: _zeros[i] = ZeroValueOf(fields[i].Type); break;
+                }
+            }
+            _slices = slices.ToArray();
+            _maps = maps.ToArray();
+        }
+
+        public object?[] NewValue()
+        {
+            var value = (object?[])_zeros.Clone();
+            foreach (int i in _slices) value[i] = new List<object?>();
+            foreach (int i in _maps) value[i] = new Dictionary<object, object?>();
+            return value;
+        }
+
+        private static object? ZeroValueOf(GobFieldType type) => type switch
+        {
+            PrimitiveType p when p.BootstrapId == BootstrapTypeIds.Bool => False,
+            PrimitiveType p when p.BootstrapId == BootstrapTypeIds.Int => ZeroInt,
+            PrimitiveType p when p.BootstrapId == BootstrapTypeIds.UInt => ZeroUInt,
+            PrimitiveType p when p.BootstrapId == BootstrapTypeIds.Float => ZeroFloat,
+            PrimitiveType p when p.BootstrapId == BootstrapTypeIds.Complex => ZeroComplex,
+            PrimitiveType p when p.BootstrapId == BootstrapTypeIds.String => "",
+            PrimitiveType p when p.BootstrapId == BootstrapTypeIds.Bytes => Array.Empty<byte>(),
+            ArrayType => Array.Empty<object?>(),
+            _ => null
+        };
+    }
 }

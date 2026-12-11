@@ -154,9 +154,11 @@ catch (InvalidCastException) { /* decoded value is not a Point */ }
 
 A stream decodes to `GobDecodeException`, never another exception type, however it is
 damaged: a string that is not valid UTF-8 (unless `StringErrors` is `Replace`), a
-count or length larger than the message, a type ID outside the `int` range
-or never defined, a type defined twice, a field number past the end of the struct, a
-message length over 1 GiB, or a value nested more than 10,000 levels deep (fewer if
+count or length larger than the message, a type ID outside the `int` range or never
+defined, a type defined twice, a field number past the end of the struct, a message
+length over 1 GiB, more struct fields than 1,048,576 plus 64 per byte the decoder has
+read (Go omits zero fields, so each field of a wide, empty struct costs no input but
+still decodes to a value), or a value nested more than 10,000 levels deep (fewer if
 the thread's stack runs short first — a `StackOverflowException` would kill the
 process). Counts never drive an allocation on their own, so a forged length costs no
 more memory than the message that carries it.

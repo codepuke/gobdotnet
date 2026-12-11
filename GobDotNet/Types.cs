@@ -11,8 +11,10 @@ namespace GobDotNet;
 /// </summary>
 public sealed class GobObject : IReadOnlyDictionary<string, object?>
 {
-    private readonly IReadOnlyList<KeyValuePair<string, object?>> _fields;
-    private readonly Dictionary<string, object?> _index;
+    // The field names and where each is, shared by every value the decoder makes of
+    // one struct type; then the values, in field order.
+    private readonly FieldIndex _index;
+    private readonly object?[] _values;
 
     public string GobType { get; }
     public GobSchema Schema { get; }
@@ -24,21 +26,65 @@ public sealed class GobObject : IReadOnlyDictionary<string, object?>
         ArgumentNullException.ThrowIfNull(fields);
         GobType = gobType;
         Schema = schema;
-        _fields = fields.ToList();
-        _index = new Dictionary<string, object?>(_fields.Count);
-        foreach (var kv in _fields)
-            _index[kv.Key] = kv.Value;
+        var list = fields.ToList();
+        _index = new FieldIndex(list.Select(kv => kv.Key).ToArray());
+        _values = list.Select(kv => kv.Value).ToArray();
     }
 
-    public object? this[string key] => _index[key];
-    public bool TryGetValue(string key, out object? value) => _index.TryGetValue(key, out value);
-    public bool ContainsKey(string key) => _index.ContainsKey(key);
-    public IEnumerable<string> Keys => _index.Keys;
-    public IEnumerable<object?> Values => _index.Values;
-    public int Count => _fields.Count;
+    /// <summary>A decoded value: <paramref name="values"/> is owned by the new object.</summary>
+    internal GobObject(string gobType, GobSchema schema, FieldIndex index, object?[] values)
+    {
+        GobType = gobType;
+        Schema = schema;
+        _index = index;
+        _values = values;
+    }
 
-    public IEnumerator<KeyValuePair<string, object?>> GetEnumerator() => _fields.GetEnumerator();
-    IEnumerator IEnumerable.GetEnumerator() => _fields.GetEnumerator();
+    public object? this[string key] => _index.Positions.TryGetValue(key, out int i)
+        ? _values[i]
+        : throw new KeyNotFoundException($"The gob struct {GobType} has no field \"{key}\".");
+
+    public bool TryGetValue(string key, out object? value)
+    {
+        if (_index.Positions.TryGetValue(key, out int i))
+        {
+            value = _values[i];
+            return true;
+        }
+        value = null;
+        return false;
+    }
+
+    public bool ContainsKey(string key) => _index.Positions.ContainsKey(key);
+    public IEnumerable<string> Keys => _index.Positions.Keys;
+    public IEnumerable<object?> Values => _index.Positions.Values.Select(i => _values[i]);
+    public int Count => _values.Length;
+
+    public IEnumerator<KeyValuePair<string, object?>> GetEnumerator()
+    {
+        for (int i = 0; i < _values.Length; i++)
+            yield return new KeyValuePair<string, object?>(_index.Names[i], _values[i]);
+    }
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
+/// <summary>
+/// A struct's field names in order, and the position of each. Where a name repeats,
+/// the last position wins.
+/// </summary>
+internal sealed class FieldIndex
+{
+    public string[] Names { get; }
+    public Dictionary<string, int> Positions { get; }
+
+    public FieldIndex(string[] names)
+    {
+        Names = names;
+        Positions = new Dictionary<string, int>(names.Length, StringComparer.Ordinal);
+        for (int i = 0; i < names.Length; i++)
+            Positions[names[i]] = i;
+    }
 }
 
 /// <summary>

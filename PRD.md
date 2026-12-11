@@ -930,6 +930,17 @@ definitions but before their value, is a `GobDecodeException`.
 | Interface name | 1024 bytes | 1024 |
 | Type IDs | must fit in `int` | `int32` |
 | Element counts | must fit in the message; pre-allocation capped by a budget of one element per message byte | "length exceeds input size" |
+| Struct fields decoded | 1 Mi (1,048,576) plus 64 per byte read, over the decoder's life (`InitialFieldBudget`, `FieldBudgetPerByte`) | none |
+
+Go omits zero fields, so a value of a 50,000-field struct can take two bytes, yet the
+decoder fills in all 50,000 zero values (Go's own decoder writes into a struct the
+caller allocated, so it does no such work). Every decoded struct value, nested ones
+included, spends its declared field count from one budget per decoder; every message
+read, type definitions included, adds 64 per byte. Past the budget, decoding throws
+`GobDecodeException`. A legitimate stream needs about one byte for every 64 fields:
+20,000 values of a 300-field struct with three fields set decode well within it. Each
+struct type's zero value is built once (its boxed zeros and one shared name→position
+map), and each decoded value copies it.
 
 A `StackOverflowException` cannot be caught in .NET, so value nesting and schema
 building check `RuntimeHelpers.TryEnsureSufficientExecutionStack()` and throw a

@@ -53,6 +53,12 @@ the whole point. These are the details that most often surprise people.
   nest at most 10,000 levels deep, fewer on a thread with a small stack. Beyond
   either, decoding throws `GobDecodeException`; encoding too deep a value throws
   `GobEncodeException`.
+- **Struct fields in proportion to input.** Go omits zero fields, so a struct value
+  with thousands of fields can take two bytes, and each field still decodes to its
+  zero value. A decoder fills in at most 1,048,576 struct fields plus 64 per byte it
+  reads, over its whole life; past that it throws `GobDecodeException`. Real data
+  stays far inside this: even a stream of 300-field structs with only three fields
+  set has room to spare.
 - **Map keys use .NET equality.** Go keys that are distinct in Go but equal in .NET,
   such as `int(1)` and `int64(1)` in a `map[any]V`, or several NaN keys, decode to one
   entry. See [Decoding](decoding).
