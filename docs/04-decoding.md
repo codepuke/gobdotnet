@@ -64,6 +64,24 @@ type, such as Go's `type Node struct { Val int; Next *Node }`, decodes to a
 
 :::examples interface-values
 
+## Maps
+
+A Go map decodes to a `Dictionary<object, object?>`, whatever its key and value
+types. Its keys follow .NET equality, which differs from Go's in a few places. Go
+keys that are distinct in Go but equal in .NET collapse into one entry, holding the
+value read last:
+
+- In a `map[any]V`, integers of different Go types with the same value, such as
+  `int(1)` and `int64(1)`, both decode to the `long` 1. Unsigned integers all decode
+  to `ulong`, and floats to `double`, in the same way.
+- Go keeps every NaN key of a `map[float64]V` as its own entry, since NaN never
+  equals itself. .NET's `double.Equals` treats all NaNs as equal, so they become one
+  entry.
+
+Struct and array keys decode to `GobObject` and `object?[]`, which compare by
+reference. No entries collapse, but finding one by value means iterating over the
+dictionary.
+
 ## Errors
 
 ```csharp

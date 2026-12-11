@@ -18,6 +18,9 @@ internal static class BootstrapTypeIds
     public const int FieldType = 21;
     public const int FieldTypeSlice = 22;
     public const int MapType = 23;
+    // The first ID this encoder assigns. encoding/gob's firstUserId is 64, and Go's
+    // first user type gets 64; any unused ID from 64 up is valid, and starting at 65
+    // keeps this port's byte-level tests stable.
     public const int FirstUserId = 65;
 }
 

@@ -61,7 +61,7 @@ Bugs here are silent and expensive. Every change that touches encoding or decodi
 - **Zero-valued fields are omitted on the wire** and pre-populated with zero values on decode.
 - **Floats are byte-reversed IEEE 754** then encoded as unsigned int. This is for trailing-zero compression.
 - **Top-level non-struct values are singleton-wrapped:** `0x00 value`. The `0x00` precedes the value.
-- **User type IDs start at 65.** Go's pre-decrement allocates the first type as 64; we match Go's stated constant for determinism.
+- **This encoder's user type IDs start at 65.** Go's `firstUserId` is 64, and the first user type Go defines gets ID 64. Starting at 65 is harmless (a decoder accepts any unused ID from 64 up), and byte-level tests depend on it.
 - **Interface inline type defs end on a positive type ID**, not EOF and not `0x00`. The positive int IS the concrete value's type ID.
 - **Interface concrete values have an inner `uint N` byte-count wrapper** inside the message payload. Different from top-level struct framing.
 - **Nested struct fields are unwrapped** — no type-def, no byte-count prefix, just raw delta-encoded bytes + `0x00`.
@@ -98,8 +98,8 @@ dotnet test                                        # run everything
 dotnet test --filter "Category=GoVerify"           # only cross-validation
 dotnet test --logger "console;verbosity=detailed"  # verbose
 dotnet run -c Release --project GobDotNet.Benchmarks
-go run tests/generate_testdata.go                  # regenerate fixtures
-echo "" | go run ./tests/go_verify struct_simple   # manual verifier check
+(cd GobDotNet.Tests && go run generate_testdata.go)  # regenerate fixtures (deterministic)
+(cd GobDotNet.Tests && go run ./go_verify struct_simple < testdata/struct_simple.gob)  # manual verifier check
 ```
 
 Run `go_verify` tests early and often during encoder work. They catch symmetric bugs that C#-only round-trips will happily pass.

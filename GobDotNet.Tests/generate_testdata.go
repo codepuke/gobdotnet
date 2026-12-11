@@ -1,5 +1,10 @@
-// Package main generates gob test fixtures for the pygob test suite.
-// Run from the project root with: go run tests/generate_testdata.go
+// Package main generates the gob test fixtures in testdata/.
+// Run it from GobDotNet.Tests, where its go.mod is: go run generate_testdata.go
+//
+// The output is deterministic: running it again rewrites every fixture with the
+// same bytes. A map with more than one entry is the exception gob makes, since it
+// writes entries in Go's randomized iteration order, so such fixtures go through
+// genOrdered, which encodes until the entries come out in a fixed order.
 package main
 
 import (
@@ -106,7 +111,7 @@ func main() {
 	// Register concrete types that may appear inside interface{} fields.
 	gob.Register(Point{})
 
-	dir := filepath.Join("tests", "testdata")
+	dir := "testdata"
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		log.Fatalf("mkdir %s: %v", dir, err)
 	}
@@ -254,7 +259,9 @@ func main() {
 
 	// --- Maps ---
 
-	gen(dir, "map_string_int",
+	// Both maps hold "one" and "two", in key order, so both are written with
+	// "one" first.
+	genOrdered(dir, "map_string_int", inOrder("one", "two"),
 		func(e *gob.Encoder) { must(e.Encode(map[string]int{"one": 1, "two": 2})) },
 		M{
 			"type":      "map",
@@ -265,7 +272,7 @@ func main() {
 
 	// map[int]string: JSON object keys are always strings, so the Python test
 	// must convert them back to int. The "key_type" field signals this.
-	gen(dir, "map_int_string",
+	genOrdered(dir, "map_int_string", inOrder("one", "two"),
 		func(e *gob.Encoder) { must(e.Encode(map[int]string{1: "one", 2: "two"})) },
 		M{
 			"type":      "map",
@@ -509,11 +516,14 @@ func main() {
 // gen encodes a single gob value and writes both the .gob and .json sidecar.
 func gen(dir, name string, encode func(*gob.Encoder), sidecar interface{}) {
 	var buf bytes.Buffer
-	enc := gob.NewEncoder(&buf)
-	encode(enc)
+	encode(gob.NewEncoder(&buf))
+	writeFixture(dir, name, buf.Bytes(), sidecar)
+}
 
+// writeFixture writes a fixture's gob bytes and its .json sidecar.
+func writeFixture(dir, name string, data []byte, sidecar interface{}) {
 	gobPath := filepath.Join(dir, name+".gob")
-	if err := os.WriteFile(gobPath, buf.Bytes(), 0644); err != nil {
+	if err := os.WriteFile(gobPath, data, 0644); err != nil {
 		log.Fatalf("write %s: %v", gobPath, err)
 	}
 
@@ -527,6 +537,38 @@ func gen(dir, name string, encode func(*gob.Encoder), sidecar interface{}) {
 	}
 
 	fmt.Printf("  wrote %s (.gob + .json)\n", name)
+}
+
+// genOrdered is like gen for a stream holding a map with several entries. gob
+// writes map entries in Go's randomized iteration order and offers no way to
+// sort them, so encode until ordered accepts the bytes: the fixture then has
+// the same entry order, and the same bytes, every time it is generated.
+func genOrdered(dir, name string, ordered func([]byte) bool, encode func(*gob.Encoder), sidecar interface{}) {
+	for attempt := 0; attempt < 1000; attempt++ {
+		var buf bytes.Buffer
+		encode(gob.NewEncoder(&buf))
+		if ordered(buf.Bytes()) {
+			writeFixture(dir, name, buf.Bytes(), sidecar)
+			return
+		}
+	}
+	log.Fatalf("%s: no encoding in the wanted entry order in 1000 attempts", name)
+}
+
+// inOrder reports whether the markers occur in the encoding in the order given,
+// each one once.
+func inOrder(markers ...string) func([]byte) bool {
+	return func(data []byte) bool {
+		last := -1
+		for _, m := range markers {
+			i := bytes.Index(data, []byte(m))
+			if i <= last || bytes.LastIndex(data, []byte(m)) != i {
+				return false
+			}
+			last = i
+		}
+		return true
+	}
 }
 
 // genMulti is like gen but writes multiple gob values with a shared encoder,

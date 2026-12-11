@@ -139,10 +139,10 @@ Non-struct top-level values are wrapped: `0x00 encoded_value` (a singleton struc
 BOOL=1, INT=2, UINT=3, FLOAT=4, BYTES=5, STRING=6, COMPLEX=7, INTERFACE=8
 WIRE_TYPE=16, ARRAY_TYPE=17, COMMON_TYPE=18, SLICE_TYPE=19,
 STRUCT_TYPE=20, FIELD_TYPE=21, FIELD_TYPE_SLICE=22, MAP_TYPE=23
-User types: FIRST_USER_ID = 65
+User types: Go's firstUserId = 64; this encoder's first ID is 65
 ```
 
-Go pre-decrements before assigning, so the first type in a fresh Go process gets ID 64. The C# encoder starts at 65 (matching Go's stated constant) for test determinism.
+Go's `firstUserId` is 64, and the first user type a fresh Go process defines gets ID 64. The C# encoder starts at 65 instead. That is harmless: a decoder accepts any unused ID from 64 up, and keeping 65 keeps this port's byte-level tests stable.
 
 ### Wire Type Structures
 
@@ -732,7 +732,7 @@ internal static class BootstrapTypeIds
     public const int FieldType = 21;
     public const int FieldTypeSlice = 22;
     public const int MapType = 23;
-    public const int FirstUserId = 65;
+    public const int FirstUserId = 65;   // Go's firstUserId is 64; starting at 65 is harmless
 }
 ```
 
@@ -1116,9 +1116,9 @@ Gob's float format is NOT standard IEEE 754 big-endian. The 8 bytes of the float
 
 When encoding a top-level `int`, `string`, `bool`, etc., Go wraps it: the value message payload is `0x00 encoded_value`. The `0x00` is the struct terminator... but for a singleton it precedes the value. All top-level values in gob are conceptually struct fields; non-structs use this synthetic wrapper.
 
-### 7. User Type IDs Start at 65, But Go Pre-Decrements
+### 7. Go's First User Type ID Is 64; This Encoder Starts at 65
 
-Go's `firstUserId` constant is 65, but Go's type allocator pre-decrements, meaning the first type actually allocated in a Go process is 64. Python and C# match Go's stated constant (65). Byte-level comparison against Go-generated `.gob` files is therefore reliable only for scalars (no user type IDs).
+Go's `firstUserId` constant is 64, and the first type a fresh Go process defines gets ID 64. The Python and C# encoders start at 65, which Go's decoder accepts (any unused ID from 64 up is valid) and which their byte-level tests depend on. Go's IDs also accumulate across every encoder in a process, so byte-level comparison against Go-generated `.gob` files is reliable only for scalars (no user type IDs).
 
 ### 8. Type Definition Idempotency
 
@@ -1283,8 +1283,8 @@ dotnet test                                           # run all tests
 dotnet test --filter "Category=GoVerify"              # only cross-validation
 dotnet test GobDotNet.Tests --logger "console;verbosity=detailed"
 dotnet run -c Release --project GobDotNet.Benchmarks  # run benchmarks
-go run tests/generate_testdata.go                     # regenerate testdata
-echo "" | go run ./tests/go_verify struct_simple      # manual verifier check
+(cd GobDotNet.Tests && go run generate_testdata.go)   # regenerate testdata
+(cd GobDotNet.Tests && go run ./go_verify struct_simple < testdata/struct_simple.gob)  # manual verifier check
 ```
 
 ---

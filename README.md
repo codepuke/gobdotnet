@@ -541,7 +541,7 @@ Measured on Apple M3 Max, .NET 10.0.5, BenchmarkDotNet short job. Compared again
 
 ## Wire Format Compatibility Notes
 
-- **User type IDs start at 65.** Go's `encoding/gob` constant is `firstUserId = 65`; gobdotnet matches this. Because Go's in-process type registry accumulates IDs across multiple encode calls, a fresh C# encoder and an in-process Go encoder assign different IDs to the same struct — even though the decoded values are identical. Struct output must be validated by decoding and comparing values structurally, not byte-for-byte. Byte-level comparison is only reliable for scalars, which carry no user type IDs.
+- **User type IDs start at 65.** Go's `encoding/gob` constant is `firstUserId = 64`, and the first type Go defines gets ID 64; gobdotnet starts one higher, which Go's decoder accepts, since any unused ID from 64 up is valid. Because Go's in-process type registry accumulates IDs across multiple encode calls, a fresh C# encoder and an in-process Go encoder assign different IDs to the same struct — even though the decoded values are identical. Struct output must be validated by decoding and comparing values structurally, not byte-for-byte. Byte-level comparison is only reliable for scalars, which carry no user type IDs.
 - **Go map iteration is non-deterministic.** Never byte-compare map-containing gob output; compare decoded values structurally.
 - **Field order on the wire must match Go's source declaration order.** Use `[GobField(Order = N)]` when your C# property declaration order differs.
 - **Zero-valued fields are omitted on the wire.** The decoder pre-populates all fields with zero values before the delta loop.
@@ -557,6 +557,7 @@ Measured on Apple M3 Max, .NET 10.0.5, BenchmarkDotNet short job. Compared again
 
 - **No async API.** `EncodeAsync`/`DecodeAsync` are explicitly out of scope. Use a thread pool worker with the synchronous API if needed.
 - **Bounded input.** Messages are capped at 1 GiB (Go allows 8 GiB) and nesting at 10,000 levels, fewer on a thread with a small stack.
+- **Map keys use .NET equality.** Every map decodes to `Dictionary<object, object?>`, so Go keys that are distinct in Go but equal in .NET collapse into one entry, holding the value read last: integers of different Go types with the same value in a `map[any]V` (`int(1)` and `int64(1)` both decode to `1L`), and NaN keys, which Go keeps apart because NaN never equals itself. Struct and array keys decode to `GobObject` and `object?[]`, which compare by reference, so finding one by value means iterating.
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model them.
 - **No `BigInteger`.** Throws `GobEncodeException` at schema derivation — fail-loud.
 - **Array length not preserved on decode.** Go `[3]int` decodes to `object?[3]`; the fixed-length annotation is lost (re-encoding with `GobFieldType.ArrayOf` restores wire fidelity).
@@ -583,11 +584,11 @@ dotnet test --logger "console;verbosity=detailed"
 # Run benchmarks
 dotnet run -c Release --project GobDotNet.Benchmarks
 
-# Regenerate testdata fixtures (requires Go)
-go run GobDotNet.Tests/generate_testdata.go
+# Regenerate testdata fixtures (requires Go; the output is deterministic)
+cd GobDotNet.Tests && go run generate_testdata.go
 
 # Manual Go verifier check
-echo "" | go run ./GobDotNet.Tests/go_verify struct_simple
+cd GobDotNet.Tests && go run ./go_verify struct_simple < testdata/struct_simple.gob
 ```
 
 **Test layers:**

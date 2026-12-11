@@ -10,12 +10,14 @@ the whole point. These are the details that most often surprise people.
 
 ## Compatibility
 
-- **User type ids start at 65.** Go's constant is `firstUserId = 65`, and gobdotnet
-  matches it. But Go's in-process type registry accumulates ids across encode calls,
-  so a fresh C# encoder and a long-lived Go encoder assign *different* ids to the same
-  struct even though the decoded values are identical. Validate struct output by
-  decoding and comparing values structurally, not byte-for-byte. Byte-level comparison
-  is only reliable for scalars, which carry no user type ids.
+- **User type ids start at 65.** Go's constant is `firstUserId = 64`, and the first
+  type Go defines gets id 64. gobdotnet starts one higher, which Go's decoder accepts:
+  any unused id from 64 up is valid. Go's in-process type registry also accumulates
+  ids across encode calls, so a fresh C# encoder and a long-lived Go encoder assign
+  *different* ids to the same struct even though the decoded values are identical.
+  Validate struct output by decoding and comparing values structurally, not
+  byte-for-byte. Byte-level comparison is only reliable for scalars, which carry no
+  user type ids.
 - **Map iteration order is non-deterministic in Go.** Never byte-compare gob output
   that contains a map.
 - **Field order must match Go's source declaration order.** Use
@@ -51,6 +53,9 @@ the whole point. These are the details that most often surprise people.
   nest at most 10,000 levels deep, fewer on a thread with a small stack. Beyond
   either, decoding throws `GobDecodeException`; encoding too deep a value throws
   `GobEncodeException`.
+- **Map keys use .NET equality.** Go keys that are distinct in Go but equal in .NET,
+  such as `int(1)` and `int64(1)` in a `map[any]V`, or several NaN keys, decode to one
+  entry. See [Decoding](decoding).
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model
   them.
 - **No `BigInteger`.** Throws `GobEncodeException` at schema derivation — fail loud,
