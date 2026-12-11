@@ -66,6 +66,8 @@ Bugs here are silent and expensive. Every change that touches encoding or decodi
 - **Interface concrete values have an inner `uint N` byte-count wrapper** inside the message payload. Different from top-level struct framing.
 - **Nested struct fields are unwrapped** — no type-def, no byte-count prefix, just raw delta-encoded bytes + `0x00`.
 - **`BinaryMarshaler` type names on the wire are unqualified** (`"Time"`, `"UUID"`) — from Go's `reflect.Type.Name()`. This is distinct from `interface{}` concrete-type registration, which uses qualified names (`"main.Point"`).
+- **Marshaler kind matters.** Go accepts `GobEncoder`/`BinaryMarshaler`/`TextMarshaler` bytes only into a type with the matching unmarshaler. `GobEncoded.Kind` and `GobFieldType.Marshaler(name, kind)` carry it; never drop it.
+- **Interface concrete names are Go's registry names:** `reflect.Type.String()` for unnamed types (`int`, `[]uint8`, `map[string]int`), package-qualified for named ones. Go pre-registers the basic types and slices of them, not maps; a go_verify case that decodes one must `gob.Register` it.
 - **Go map iteration is non-deterministic.** Never byte-compare map-containing gob output. Compare decoded values structurally.
 
 When in doubt, re-read the "Lessons Learned" section of `PRD.md`.
@@ -111,6 +113,7 @@ Run `go_verify` tests early and often during encoder work. They catch symmetric 
 - **Changes to the source generator:** run tests with both the generator path and the reflection fallback. The fallback must stay behaviorally equivalent.
 - **Public API additions:** think about thread safety. If the new method isn't idempotent under the internal lock, say so in the xmldoc.
 - **Performance work:** run benchmarks before and after. Commit results under `GobDotNet.Benchmarks/results/`.
+- **User-visible change:** add it to `CHANGELOG.md` under an `## Unreleased` heading.
 - **Any substantive session:** update `PROGRESS.md` before finishing.
 
 ## What NOT to do
