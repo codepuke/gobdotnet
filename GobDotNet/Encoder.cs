@@ -10,8 +10,6 @@ public sealed class GobEncoder
 {
     private readonly GobWriter _writer;
     private readonly Dictionary<string, int> _schemaRegistry = new();
-    private readonly HashSet<string> _topLevelSchemas = new();  // schemas with emitted top-level type defs
-    private readonly HashSet<string> _inlineSchemas = new();    // schemas used as interface concrete types
     private readonly Dictionary<CollectionKey, int> _collectionRegistry = new();
     private readonly Dictionary<string, int> _marshalerRegistry = new();
     private readonly Dictionary<string, (string GoName, GobSchema Schema)> _interfaceRegistry = new();
@@ -19,23 +17,51 @@ public sealed class GobEncoder
     private int _nextId = BootstrapTypeIds.FirstUserId;
     private readonly object _lock = new();
 
+    // Where type definitions go while an interface's concrete type is being defined,
+    // as in encoding/gob: each one is appended to the buffer holding the interface
+    // value (_defTarget), and that buffer is then flushed into _sink. At the top
+    // level _sink is the stream, so a definition ends the current message and the
+    // value continues in the next; inside another interface's concrete value, _sink is
+    // the buffer holding that interface, so the flush becomes a delimited chunk.
+    // _defTarget is null outside interface values: definitions then go to the stream
+    // as messages of their own, ahead of the value message.
+    private GobWriter? _defTarget;
+    private GobWriter _sink;
+
     public GobEncoder(Stream stream, IReadOnlyDictionary<string, IGobCodec>? codecs = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
         _writer = new GobWriter(stream);
+        _sink = _writer;
         _codecs = codecs != null ? new Dictionary<string, IGobCodec>(codecs) : [];
     }
 
     public void Encode<T>(T value)
     {
-        lock (_lock) EncodeTopLevel(value, typeof(T));
+        lock (_lock)
+        {
+            ResetSinks();
+            EncodeTopLevel(value, typeof(T));
+        }
     }
 
     public void Encode(IDictionary<string, object?> value, GobSchema schema)
     {
         ArgumentNullException.ThrowIfNull(value);
         ArgumentNullException.ThrowIfNull(schema);
-        lock (_lock) EncodeStructValue(schema, name => value.TryGetValue(name, out var v) ? v : null);
+        lock (_lock)
+        {
+            ResetSinks();
+            EncodeStructValue(schema, name => value.TryGetValue(name, out var v) ? v : null);
+        }
+    }
+
+    // An exception can abandon an encode inside an interface value; start the next
+    // one at the top level, as encoding/gob drops its leftover nested writers.
+    private void ResetSinks()
+    {
+        _defTarget = null;
+        _sink = _writer;
     }
 
     public void Register(string goName, GobSchema schema)
@@ -116,31 +142,31 @@ public sealed class GobEncoder
         if (ft is SliceType sl)
         {
             int typeId = EnsureSliceTypeDef(sl);
-            using var bodyMs = new MemoryStream();
-            var bw = new GobWriter(bodyMs);
-            bw.WriteUInt(0); // singleton wrapper
-            EncodeSliceElements(sl.Elem, value, bw, null);
-            EmitValueMessage(typeId, bodyMs.ToArray());
+            EmitValueMessage(typeId, bw =>
+            {
+                bw.WriteUInt(0); // singleton wrapper
+                EncodeSliceElements(sl.Elem, value, bw);
+            });
             return true;
         }
         if (ft is ArrayType ar)
         {
             int typeId = EnsureArrayTypeDef(ar);
-            using var bodyMs = new MemoryStream();
-            var bw = new GobWriter(bodyMs);
-            bw.WriteUInt(0); // singleton wrapper
-            EncodeArrayElements(ar.Elem, value, bw, null);
-            EmitValueMessage(typeId, bodyMs.ToArray());
+            EmitValueMessage(typeId, bw =>
+            {
+                bw.WriteUInt(0); // singleton wrapper
+                EncodeArrayElements(ar.Elem, value, bw);
+            });
             return true;
         }
         if (ft is MapType m)
         {
             int typeId = EnsureMapTypeDef(m);
-            using var bodyMs = new MemoryStream();
-            var bw = new GobWriter(bodyMs);
-            bw.WriteUInt(0); // singleton wrapper
-            EncodeMapElements(m, value, bw, null);
-            EmitValueMessage(typeId, bodyMs.ToArray());
+            EmitValueMessage(typeId, bw =>
+            {
+                bw.WriteUInt(0); // singleton wrapper
+                EncodeMapElements(m, value, bw);
+            });
             return true;
         }
         return false;
@@ -165,20 +191,10 @@ public sealed class GobEncoder
     private void EncodeStructValue(GobSchema schema, Func<string, object?> getField)
     {
         int typeId = EnsureStructTypeDef(schema);
-
-        var deferreds = new List<(int TypeId, byte[] Payload)>();
-        using var bodyMs = new MemoryStream();
-        var bodyWriter = new GobWriter(bodyMs);
-        EncodeStructPayload(schema, getField, bodyWriter, deferreds);
-
-        EmitValueMessage(typeId, bodyMs.ToArray());
-
-        foreach (var (dtid, dpayload) in deferreds)
-            EmitDeferredInterfaceMessage(dtid, dpayload);
+        EmitValueMessage(typeId, w => EncodeStructPayload(schema, getField, w));
     }
 
-    private void EncodeStructPayload(GobSchema schema, Func<string, object?> getField,
-        GobWriter writer, List<(int TypeId, byte[] Payload)> deferreds)
+    private void EncodeStructPayload(GobSchema schema, Func<string, object?> getField, GobWriter writer)
     {
         int prevFieldIndex = -1;
         for (int i = 0; i < schema.Fields.Count; i++)
@@ -190,25 +206,13 @@ public sealed class GobEncoder
 
             int delta = i - prevFieldIndex;
             writer.WriteUInt((ulong)delta);
-
-            if (fieldType is PrimitiveType { BootstrapId: BootstrapTypeIds.Interface })
-            {
-                // Returns true when deferred (body ends here, no terminator).
-                if (EncodeInterfaceField(value!, writer, deferreds))
-                    return;
-                prevFieldIndex = i;
-            }
-            else
-            {
-                EncodeFieldValue(fieldType, value, writer, deferreds);
-                prevFieldIndex = i;
-            }
+            EncodeFieldValue(fieldType, value, writer);
+            prevFieldIndex = i;
         }
         writer.WriteUInt(0); // struct terminator
     }
 
-    private void EncodeFieldValue(GobFieldType ft, object? value, GobWriter writer,
-        List<(int TypeId, byte[] Payload)>? deferreds)
+    private void EncodeFieldValue(GobFieldType ft, object? value, GobWriter writer)
     {
         if (ft is PrimitiveType p)
         {
@@ -221,10 +225,7 @@ public sealed class GobEncoder
                 case BootstrapTypeIds.Complex: writer.WriteComplex((Complex)value!); break;
                 case BootstrapTypeIds.String:  writer.WriteString((string)(value ?? "")); break;
                 case BootstrapTypeIds.Bytes:   writer.WriteBytes((byte[])(value ?? Array.Empty<byte>())); break;
-                case BootstrapTypeIds.Interface:
-                    // Nil interface: not reached here (filtered by IsZeroValue).
-                    // Non-nil: deferred — handled in EncodeStructPayload directly.
-                    break;
+                case BootstrapTypeIds.Interface: EncodeInterfaceValue(value, writer); break;
             }
             return;
         }
@@ -247,25 +248,25 @@ public sealed class GobEncoder
         if (ft is StructType st)
         {
             var getter = MakeFieldGetter(value);
-            EncodeStructPayload(st.Schema, getter, writer, deferreds ?? []);
+            EncodeStructPayload(st.Schema, getter, writer);
             return;
         }
 
         if (ft is SliceType sl)
         {
-            EncodeSliceElements(sl.Elem, value, writer, deferreds);
+            EncodeSliceElements(sl.Elem, value, writer);
             return;
         }
 
         if (ft is ArrayType ar)
         {
-            EncodeArrayElements(ar.Elem, value, writer, deferreds);
+            EncodeArrayElements(ar.Elem, value, writer);
             return;
         }
 
         if (ft is MapType m)
         {
-            EncodeMapElements(m, value, writer, deferreds);
+            EncodeMapElements(m, value, writer);
             return;
         }
 
@@ -274,33 +275,30 @@ public sealed class GobEncoder
 
     // ── Collections ───────────────────────────────────────────────────────────
 
-    private void EncodeSliceElements(GobFieldType elemType, object? value,
-        GobWriter writer, List<(int, byte[])>? deferreds)
+    private void EncodeSliceElements(GobFieldType elemType, object? value, GobWriter writer)
     {
         var items = ToObjectList(value);
         writer.WriteUInt((ulong)items.Count);
         foreach (var item in items)
-            EncodeFieldValue(elemType, item, writer, deferreds);
+            EncodeFieldValue(elemType, item, writer);
     }
 
-    private void EncodeArrayElements(GobFieldType elemType, object? value,
-        GobWriter writer, List<(int, byte[])>? deferreds)
+    private void EncodeArrayElements(GobFieldType elemType, object? value, GobWriter writer)
     {
         var items = ToObjectList(value);
         writer.WriteUInt((ulong)items.Count);
         foreach (var item in items)
-            EncodeFieldValue(elemType, item, writer, deferreds);
+            EncodeFieldValue(elemType, item, writer);
     }
 
-    private void EncodeMapElements(MapType m, object? value,
-        GobWriter writer, List<(int, byte[])>? deferreds)
+    private void EncodeMapElements(MapType m, object? value, GobWriter writer)
     {
         if (value is not IDictionary dict) { writer.WriteUInt(0); return; }
         writer.WriteUInt((ulong)dict.Count);
         foreach (DictionaryEntry entry in dict)
         {
-            EncodeFieldValue(m.Key, entry.Key, writer, deferreds);
-            EncodeFieldValue(m.Value, entry.Value, writer, deferreds);
+            EncodeFieldValue(m.Key, entry.Key, writer);
+            EncodeFieldValue(m.Value, entry.Value, writer);
         }
     }
 
@@ -312,13 +310,25 @@ public sealed class GobEncoder
         return [];
     }
 
-    // ── Interface field ───────────────────────────────────────────────────────
+    // ── Interface values ──────────────────────────────────────────────────────
 
-    // Returns true if deferred pattern (struct body ends, no terminator written).
-    // Returns false if inline positive pattern (struct body continues normally).
-    private bool EncodeInterfaceField(object value, GobWriter writer,
-        List<(int TypeId, byte[] Payload)> deferreds)
+    /// <summary>
+    /// Writes an interface value the way encoding/gob's encodeInterface does: the
+    /// concrete type's registered name (empty for nil), the definitions of any types the
+    /// stream has not seen yet, the concrete type ID, then the concrete value as a
+    /// delimited chunk. Each definition flushes the buffer holding this interface (see
+    /// <see cref="_defTarget"/>), and a definition needed inside the concrete value
+    /// flushes that value's buffer into this one, so the byte count after the type ID
+    /// covers only the value's first chunk, as Go's does.
+    /// </summary>
+    private void EncodeInterfaceValue(object? value, GobWriter writer)
     {
+        if (value is null)
+        {
+            writer.WriteUInt(0); // nil interface: empty name
+            return;
+        }
+
         string goName;
         GobSchema schema;
 
@@ -336,55 +346,22 @@ public sealed class GobEncoder
             schema = GobSchema.For(value.GetType());
         }
 
-        // If already registered (top-level or previous inline), use inline positive pattern.
-        bool alreadyKnown = _topLevelSchemas.Contains(schema.Name) || _inlineSchemas.Contains(schema.Name);
-        if (alreadyKnown)
-        {
-            int existingId = _schemaRegistry[schema.Name];
-            var getter = MakeFieldGetter(value);
-            using var structMs = new MemoryStream();
-            EncodeStructPayload(schema, getter, new GobWriter(structMs), deferreds);
-            byte[] structBytes = structMs.ToArray();
-
-            writer.WriteString(goName);
-            writer.WriteInt(existingId);  // positive type ID
-            writer.WriteUInt((ulong)structBytes.Length);
-            writer.WriteRaw(structBytes);
-            return false; // inline, struct body continues
-        }
-
-        // Deferred pattern: inline type def in struct body + deferred value message.
-        // Allocate field type IDs (these may emit top-level type defs if needed).
-        var fieldIds = schema.Fields.Select(f => GetOrAllocateTypeId(f.Type)).ToList();
-
-        if (!_schemaRegistry.TryGetValue(schema.Name, out int typeId))
-        {
-            typeId = _nextId++;
-            _schemaRegistry[schema.Name] = typeId;
-        }
-        _inlineSchemas.Add(schema.Name);
-
-        var wireFields = schema.Fields.Select((f, i) => new FieldWireType(f.Name, fieldIds[i])).ToList();
-        var wt = new WireType(StructT: new StructWireType(new CommonType(schema.Name, typeId), wireFields));
-
         writer.WriteString(goName);
-        writer.WriteInt(-typeId);          // inline type def signal
-        WireTypeEncoder.WriteWireType(writer, wt);
-        // Body ends here — no terminator.
 
-        // Build deferred payload: uint(byteCount) + struct_payload.
-        var fieldGetter = MakeFieldGetter(value);
-        using var payloadMs = new MemoryStream();
-        EncodeStructPayload(schema, fieldGetter, new GobWriter(payloadMs), []);
-        byte[] structPayload = payloadMs.ToArray();
+        var savedTarget = _defTarget;
+        _defTarget = writer;
+        int typeId = EnsureStructTypeDef(schema);
+        _defTarget = savedTarget;
 
-        using var innerMs = new MemoryStream();
-        var iw = new GobWriter(innerMs);
-        iw.WriteUInt((ulong)structPayload.Length);
-        iw.WriteRaw(structPayload);
-        deferreds.Add((typeId, innerMs.ToArray()));
+        writer.WriteInt(typeId);
 
-        return true; // deferred, struct body ends here
+        using var data = new MemoryStream();
+        var savedSink = _sink;
+        _sink = writer;
+        EncodeStructPayload(schema, MakeFieldGetter(value), new GobWriter(data)); // structs need no singleton wrapper
+        _sink = savedSink;
+
+        FlushChunk(data, writer);
     }
 
     // ── Type ID allocation ────────────────────────────────────────────────────
@@ -478,6 +455,16 @@ public sealed class GobEncoder
 
     private void EmitTypeDefMessage(int typeId, WireType wt)
     {
+        if (_defTarget is { } target)
+        {
+            // Defining an interface's concrete type mid-value: append the definition
+            // to the buffer holding the interface and flush it (see _defTarget).
+            target.WriteInt(-typeId);
+            WireTypeEncoder.WriteWireType(target, wt);
+            FlushChunk((MemoryStream)target.BaseStream, _sink);
+            return;
+        }
+
         using var ms = new MemoryStream();
         var w = new GobWriter(ms);
         w.WriteInt(-typeId);
@@ -485,13 +472,27 @@ public sealed class GobEncoder
         EmitFramedBytes(ms.ToArray());
     }
 
-    private void EmitValueMessage(int typeId, byte[] body)
+    private void EmitValueMessage(int typeId, byte[] body) => EmitValueMessage(typeId, w => w.WriteRaw(body));
+
+    /// <summary>
+    /// Emits a value message. The body is written into a buffer that starts with the
+    /// type ID, so an interface inside it can flush the buffer as a complete message.
+    /// </summary>
+    private void EmitValueMessage(int typeId, Action<GobWriter> writeBody)
     {
         using var ms = new MemoryStream();
         var w = new GobWriter(ms);
         w.WriteInt(typeId);
-        w.WriteRaw(body);
+        writeBody(w);
         EmitFramedBytes(ms.ToArray());
+    }
+
+    /// <summary>Writes the buffer's contents to the sink as a uint byte count and the bytes, then empties it.</summary>
+    private static void FlushChunk(MemoryStream buffer, GobWriter sink)
+    {
+        sink.WriteUInt((ulong)buffer.Length);
+        sink.WriteRaw(buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+        buffer.SetLength(0);
     }
 
     private void EmitScalarMessage(int typeId, object? value)
@@ -501,12 +502,6 @@ public sealed class GobEncoder
         bw.WriteUInt(0); // singleton wrapper
         WriteBootstrapValue(typeId, value, bw);
         EmitValueMessage(typeId, bodyMs.ToArray());
-    }
-
-    private void EmitDeferredInterfaceMessage(int typeId, byte[] innerPayload)
-    {
-        // innerPayload = uint(byteCount) + struct_bytes
-        EmitValueMessage(typeId, innerPayload);
     }
 
     private void EmitFramedBytes(byte[] payload)

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"time"
 
 	"github.com/google/uuid"
@@ -62,6 +63,35 @@ type HasUUID struct {
 type EventDuration struct {
 	Name    string
 	Timeout time.Duration
+}
+
+// --- Nested-interface types (must match generate_testdata.go) ---
+
+// Leaf is the innermost concrete type of the nested-interface cases.
+type Leaf struct{ X int }
+
+// Inner holds an interface, so an Inner inside an interface nests two levels.
+type Inner struct{ J any }
+
+// Mid adds a third level of interface nesting.
+type Mid struct{ K any }
+
+// Outer has an interface field followed by a plain field.
+type Outer struct {
+	I    any
+	Tail string
+}
+
+// Bag holds a slice and a map of interfaces.
+type Bag struct {
+	Items []any
+	Index map[string]any
+}
+
+// Wrapper holds an interface inside a plain struct field, with a field after.
+type Wrapper struct {
+	In    Outer
+	After string
 }
 
 // --- Result type ---
@@ -293,6 +323,60 @@ func run(testName string, data []byte) {
 		}
 		writeOK([]interface{}{v1, v2})
 
+	// --- Nested interfaces: a stream of Outer values ---
+	// Each value is reported with its dynamic types, so the C# side can check
+	// that every interface decoded to the right concrete type.
+	case "interface_nested":
+		dec := gob.NewDecoder(bytes.NewReader(data))
+		var out []any
+		for {
+			var v Outer
+			err := dec.Decode(&v)
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				writeErr(fmt.Sprintf("decode value %d: %v", len(out), err))
+				return
+			}
+			out = append(out, tagged(reflect.ValueOf(v)))
+		}
+		writeOK(out)
+
+	case "wrapper":
+		v, err := decode[Wrapper](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(tagged(reflect.ValueOf(v)))
+
+	// A top-level []any: every element is an interface value, and the first
+	// one whose concrete type is new splits the message.
+	case "interface_slice":
+		v, err := decode[[]any](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(tagged(reflect.ValueOf(v)))
+
+	// A Point sent at the top level, then as an interface's concrete value:
+	// the second must reuse the type, not define it again.
+	case "point_then_interface":
+		dec := gob.NewDecoder(bytes.NewReader(data))
+		var p Point
+		var c Container
+		if err := dec.Decode(&p); err != nil {
+			writeErr(fmt.Sprintf("decode point: %v", err))
+			return
+		}
+		if err := dec.Decode(&c); err != nil {
+			writeErr(fmt.Sprintf("decode container: %v", err))
+			return
+		}
+		writeOK([]any{tagged(reflect.ValueOf(p)), tagged(reflect.ValueOf(c))})
+
 	// --- BinaryMarshaler: time.Time ---
 	case "scalar_time":
 		v, err := decode[time.Time](data)
@@ -339,9 +423,46 @@ func run(testName string, data []byte) {
 	}
 }
 
+// tagged converts a decoded value to JSON-friendly data that keeps dynamic
+// types: a struct becomes an object with its fields plus "gob_type", its Go
+// type name.
+func tagged(v reflect.Value) any {
+	switch v.Kind() {
+	case reflect.Interface, reflect.Pointer:
+		if v.IsNil() {
+			return nil
+		}
+		return tagged(v.Elem())
+	case reflect.Struct:
+		out := map[string]any{"gob_type": v.Type().Name()}
+		for i := 0; i < v.NumField(); i++ {
+			out[v.Type().Field(i).Name] = tagged(v.Field(i))
+		}
+		return out
+	case reflect.Slice, reflect.Array:
+		out := make([]any, v.Len())
+		for i := range out {
+			out[i] = tagged(v.Index(i))
+		}
+		return out
+	case reflect.Map:
+		out := make(map[string]any, v.Len())
+		for _, k := range v.MapKeys() {
+			out[fmt.Sprint(k.Interface())] = tagged(v.MapIndex(k))
+		}
+		return out
+	default:
+		return v.Interface()
+	}
+}
+
 func main() {
 	// Register concrete types that may appear inside interface{} fields.
 	gob.Register(Point{})
+	gob.Register(Leaf{})
+	gob.Register(Inner{})
+	gob.Register(Mid{})
+	gob.Register(Bag{})
 
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: go_verify <test_name>")

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using GobDotNet;
+using static GobDotNet.Tests.NestedInterfaceShapes;
 
 namespace GobDotNet.Tests;
 
@@ -300,5 +301,133 @@ public class GoVerifyTests
         var pointJson = value.GetProperty("Value");
         Assert.Equal(5, pointJson.GetProperty("X").GetInt64());
         Assert.Equal(10, pointJson.GetProperty("Y").GetInt64());
+    }
+
+    // ── Nested interfaces ───────────────────────────────────────────────────
+    //
+    // An interface whose concrete type is new carries that type's definition
+    // mid-value. go_verify reports each value with its dynamic Go types.
+
+    private static void AssertLeaf(JsonElement e, long x)
+    {
+        Assert.Equal("Leaf", e.GetProperty("gob_type").GetString());
+        Assert.Equal(x, e.GetProperty("X").GetInt64());
+    }
+
+    [SkippableFact]
+    public void GoVerify_NestedInterface_TwoLevels()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        var data = EncodeAll(Outer(Inner(Leaf(1)), "a"), Outer(Inner(Leaf(2)), "b"), Outer(null, "c"));
+
+        var values = RunGoVerify("interface_nested", data).EnumerateArray().ToList();
+        Assert.Equal(3, values.Count);
+        for (int i = 0; i < 2; i++)
+        {
+            var inner = values[i].GetProperty("I");
+            Assert.Equal("Inner", inner.GetProperty("gob_type").GetString());
+            AssertLeaf(inner.GetProperty("J"), i + 1);
+        }
+        Assert.Equal(new[] { "a", "b", "c" }, values.Select(v => v.GetProperty("Tail").GetString()));
+        Assert.Equal(JsonValueKind.Null, values[2].GetProperty("I").ValueKind);
+    }
+
+    [SkippableFact]
+    public void GoVerify_NestedInterface_ThreeLevels()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        var data = EncodeAll(Outer(Mid(Inner(Leaf(5))), "x"), Outer(Mid(Inner(Leaf(6))), "y"));
+
+        var values = RunGoVerify("interface_nested", data).EnumerateArray().ToList();
+        Assert.Equal(2, values.Count);
+        for (int i = 0; i < 2; i++)
+        {
+            var mid = values[i].GetProperty("I");
+            Assert.Equal("Mid", mid.GetProperty("gob_type").GetString());
+            var inner = mid.GetProperty("K");
+            Assert.Equal("Inner", inner.GetProperty("gob_type").GetString());
+            AssertLeaf(inner.GetProperty("J"), 5 + i);
+        }
+        Assert.Equal("y", values[1].GetProperty("Tail").GetString());
+    }
+
+    [SkippableFact]
+    public void GoVerify_NestedInterface_HoldingSliceAndMapOfInterfaces()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        var data = EncodeAll(Outer(Bag(10), "first"), Outer(Bag(20), "second"));
+
+        var values = RunGoVerify("interface_nested", data).EnumerateArray().ToList();
+        Assert.Equal(2, values.Count);
+        for (int i = 0; i < 2; i++)
+        {
+            long n = 10 * (i + 1);
+            var bag = values[i].GetProperty("I");
+            Assert.Equal("Bag", bag.GetProperty("gob_type").GetString());
+            var items = bag.GetProperty("Items").EnumerateArray().ToList();
+            Assert.Equal(2, items.Count);
+            AssertLeaf(items[0], n);
+            Assert.Equal("Inner", items[1].GetProperty("gob_type").GetString());
+            AssertLeaf(items[1].GetProperty("J"), n + 1);
+            AssertLeaf(bag.GetProperty("Index").GetProperty("k"), n + 3);
+        }
+        Assert.Equal("second", values[1].GetProperty("Tail").GetString());
+    }
+
+    [SkippableFact]
+    public void GoVerify_TopLevelSliceOfInterfaces()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        var data = Gob.Encode(new List<object> { Leaf(1), Leaf(2), Inner(Leaf(3)) });
+
+        var items = RunGoVerify("interface_slice", data).EnumerateArray().ToList();
+        Assert.Equal(3, items.Count);
+        AssertLeaf(items[0], 1);
+        AssertLeaf(items[1], 2);
+        AssertLeaf(items[2].GetProperty("J"), 3);
+    }
+
+    [SkippableFact]
+    public void GoVerify_TypeSentAtTopLevel_ThenInAnInterface()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // Point's definition goes out with the first value; the interface in the
+        // second must refer to it rather than define it again.
+        var pointSchema = new GobSchema("Point", ("X", GobFieldType.Int), ("Y", GobFieldType.Int));
+        var containerSchema = new GobSchema("Container",
+            ("Name", GobFieldType.String), ("Value", GobFieldType.Interface));
+        var data = EncodeAll(
+            new GobObject("main.Point", pointSchema, [new("X", 1L), new("Y", 2L)]),
+            new GobObject("main.Container", containerSchema,
+            [
+                new("Name", "n"),
+                new("Value", new GobObject("main.Point", pointSchema, [new("X", 3L), new("Y", 4L)])),
+            ]));
+
+        var values = RunGoVerify("point_then_interface", data).EnumerateArray().ToList();
+        Assert.Equal(1, values[0].GetProperty("X").GetInt64());
+        Assert.Equal("n", values[1].GetProperty("Name").GetString());
+        var point = values[1].GetProperty("Value");
+        Assert.Equal("Point", point.GetProperty("gob_type").GetString());
+        Assert.Equal(4, point.GetProperty("Y").GetInt64());
+    }
+
+    [SkippableFact]
+    public void GoVerify_InterfaceInsideNestedStruct_KeepsLaterFields()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        var data = EncodeAll(Wrapper(Outer(Inner(Leaf(7)), "in"), "after"));
+
+        var w = RunGoVerify("wrapper", data);
+        var outer = w.GetProperty("In");
+        AssertLeaf(outer.GetProperty("I").GetProperty("J"), 7);
+        Assert.Equal("in", outer.GetProperty("Tail").GetString());
+        Assert.Equal("after", w.GetProperty("After").GetString());
     }
 }

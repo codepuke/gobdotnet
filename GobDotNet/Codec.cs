@@ -11,6 +11,9 @@ internal sealed class GobWriter(Stream stream)
 {
     private readonly byte[] _buf = new byte[9];
 
+    /// <summary>The stream written to.</summary>
+    public Stream BaseStream => stream;
+
     public void WriteUInt(ulong value)
     {
         if (value <= 0x7F)

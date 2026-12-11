@@ -1,4 +1,5 @@
 using GobDotNet;
+using static GobDotNet.Tests.NestedInterfaceShapes;
 
 namespace GobDotNet.Tests;
 
@@ -296,15 +297,13 @@ public class RoundTripTests
         Assert.Throws<GobEncodeException>(() => Gob.Encode(DateTimeOffset.UtcNow));
     }
 
-    // ── Interface value round-trip (deferred pattern) ─────────────────────────
+    // ── Interface value round-trip ────────────────────────────────────────────
 
     [Fact]
-    public void RoundTrip_InterfaceField_DeferredPattern()
+    public void RoundTrip_InterfaceField_NewConcreteType()
     {
-        // The C# encoder always uses the deferred pattern for new interface concrete types:
-        // the type def goes inline in the struct body, the concrete value follows as a
-        // separate top-level message. This round-trip tests that the decoder correctly
-        // reassembles the deferred value.
+        // As in encoding/gob, the concrete type's definition ends the value's first
+        // message and the value continues in the next; the decoder picks it up there.
         var pointSchema = new GobSchema("Point", ("X", GobFieldType.Int), ("Y", GobFieldType.Int));
         var containerSchema = new GobSchema("Container",
             ("Name", GobFieldType.String),
@@ -331,6 +330,123 @@ public class RoundTripTests
         Assert.Equal("Point", inner.GobType);
         Assert.Equal(7L, inner["X"]);
         Assert.Equal(13L, inner["Y"]);
+    }
+
+    // ── Nested interfaces ─────────────────────────────────────────────────────
+    //
+    // An interface holding a struct holding an interface whose concrete type the
+    // stream has not defined yet. GoVerifyTests checks Go decodes the same bytes.
+
+    private static List<GobObject> DecodeAll(byte[] data)
+    {
+        var decoder = new GobDecoder(new MemoryStream(data));
+        var values = new List<GobObject>();
+        while (decoder.TryDecode(out object? v))
+            values.Add(Assert.IsType<GobObject>(v));
+        return values;
+    }
+
+    private static long LeafX(object? leaf)
+    {
+        var obj = Assert.IsType<GobObject>(leaf);
+        Assert.Equal("Leaf", obj.GobType);
+        return (long)obj["X"]!;
+    }
+
+    [Fact]
+    public void RoundTrip_NestedInterface_TwoLevels()
+    {
+        var values = DecodeAll(EncodeAll(
+            Outer(Inner(Leaf(1)), "a"),
+            Outer(Inner(Leaf(2)), "b"),
+            Outer(null, "c")));
+
+        Assert.Equal(3, values.Count);
+        Assert.Equal(1L, LeafX(Assert.IsType<GobObject>(values[0]["I"])["J"]));
+        Assert.Equal(2L, LeafX(Assert.IsType<GobObject>(values[1]["I"])["J"]));
+        Assert.Null(values[2]["I"]);
+        Assert.Equal(new[] { "a", "b", "c" }, values.Select(v => (string)v["Tail"]!));
+    }
+
+    [Fact]
+    public void RoundTrip_NestedInterface_ThreeLevels()
+    {
+        var values = DecodeAll(EncodeAll(
+            Outer(Mid(Inner(Leaf(5))), "x"),
+            Outer(Mid(Inner(Leaf(6))), "y")));
+
+        Assert.Equal(2, values.Count);
+        for (int i = 0; i < 2; i++)
+        {
+            var mid = Assert.IsType<GobObject>(values[i]["I"]);
+            var inner = Assert.IsType<GobObject>(mid["K"]);
+            Assert.Equal(5L + i, LeafX(inner["J"]));
+        }
+        Assert.Equal("y", values[1]["Tail"]);
+    }
+
+    [Fact]
+    public void RoundTrip_NestedInterface_HoldingSliceAndMapOfInterfaces()
+    {
+        var values = DecodeAll(EncodeAll(
+            Outer(Bag(10), "first"),
+            Outer(Bag(20), "second")));
+
+        Assert.Equal(2, values.Count);
+        for (int i = 0; i < 2; i++)
+        {
+            long n = 10 * (i + 1);
+            var bag = Assert.IsType<GobObject>(values[i]["I"]);
+            var items = Assert.IsType<List<object?>>(bag["Items"]);
+            Assert.Equal(2, items.Count);
+            Assert.Equal(n, LeafX(items[0]));
+            Assert.Equal(n + 1, LeafX(Assert.IsType<GobObject>(items[1])["J"]));
+            var index = Assert.IsType<Dictionary<object, object?>>(bag["Index"]);
+            Assert.Equal(n + 3, LeafX(index["k"]));
+        }
+        Assert.Equal("second", values[1]["Tail"]);
+    }
+
+    [Fact]
+    public void RoundTrip_TopLevelSliceOfInterfaces()
+    {
+        var data = Gob.Encode(new List<object>
+        {
+            Leaf(1), Leaf(2),
+            Inner(Leaf(3)),
+        });
+
+        var items = Assert.IsType<List<object?>>(Gob.Decode(data));
+        Assert.Equal(3, items.Count);
+        Assert.Equal(1L, LeafX(items[0]));
+        Assert.Equal(2L, LeafX(items[1]));
+        Assert.Equal(3L, LeafX(Assert.IsType<GobObject>(items[2])["J"]));
+    }
+
+    [Fact]
+    public void RoundTrip_InterfaceInsideNestedStruct_KeepsLaterFields()
+    {
+        var values = DecodeAll(EncodeAll(
+            Wrapper(Outer(
+                Inner(Leaf(7)), "in"), "after")));
+
+        var outer = Assert.IsType<GobObject>(Assert.Single(values)["In"]);
+        Assert.Equal(7L, LeafX(Assert.IsType<GobObject>(outer["I"])["J"]));
+        Assert.Equal("in", outer["Tail"]);
+        Assert.Equal("after", values[0]["After"]);
+    }
+
+    [Fact]
+    public void RoundTrip_TypeSentAtTopLevel_ThenInAnInterface()
+    {
+        // Leaf is defined with the first value; the decoder rejects a second definition.
+        var values = DecodeAll(EncodeAll(
+            Leaf(1),
+            Outer(Leaf(2), "t")));
+
+        Assert.Equal(2, values.Count);
+        Assert.Equal(1L, LeafX(values[0]));
+        Assert.Equal(2L, LeafX(values[1]["I"]));
     }
 
     // ── GobDecoder custom codec (constructor path) ─────────────────────────────
