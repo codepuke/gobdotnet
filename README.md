@@ -348,12 +348,12 @@ Go's `interface{}` fields are fully supported on both sides of the wire.
 
 ### Decoding (Go → C#)
 
-No registration is required. The gob stream is self-describing: the concrete type definition is embedded inline, and the decoder reconstructs the value automatically. Interface fields decode as `GobObject` with `GobType` set to the qualified Go type name (e.g. `"main.Point"`):
+No registration is required. The gob stream is self-describing: the concrete type definition is embedded inline, and the decoder reconstructs the value automatically, however deeply interfaces nest and whether they hold structs, scalars, slices or maps. Interface fields decode as `GobObject` with `GobType` set to the unqualified Go type name (e.g. `"Point"`); the qualified registration name (`"main.Point"`) travels on the wire, but the embedded type definition names the decoded object:
 
 ```csharp
 var container = Gob.Decode<GobObject>(bytes);
 var inner = (GobObject)container["Value"]!;
-Console.WriteLine(inner.GobType);   // "main.Point"
+Console.WriteLine(inner.GobType);   // "Point"
 Console.WriteLine(inner["X"]);      // 7L
 ```
 
@@ -486,7 +486,9 @@ GobException : Exception
 └── GobEncodeException   (unsupported type, missing codec, schema error)
 ```
 
-`EndOfStreamException` (BCL) is thrown by `Decode()` at end of stream; `TryDecode` returns `false` instead.
+`EndOfStreamException` (BCL) is thrown by `Decode()` at end of stream; `TryDecode` returns `false` instead. Only a stream that ends exactly between values is at its end: one cut anywhere else, including after a value's type definitions, throws `GobDecodeException`, as Go reports `io.ErrUnexpectedEOF`.
+
+Damaged or hostile input always throws `GobDecodeException`: forged counts and lengths, type IDs outside the `int` range or never defined, duplicate type definitions, messages over 1 GiB, and values nested more than 10,000 levels deep (fewer when the thread's stack runs short — a `StackOverflowException` would end the process). Counts never drive an allocation on their own.
 
 `BigInteger` as a `[GobStruct]` property type throws `GobEncodeException` at schema derivation — fail-loud, not silent truncation.
 
@@ -554,6 +556,7 @@ Measured on Apple M3 Max, .NET 10.0.5, BenchmarkDotNet short job. Compared again
 ## Limitations
 
 - **No async API.** `EncodeAsync`/`DecodeAsync` are explicitly out of scope. Use a thread pool worker with the synchronous API if needed.
+- **Bounded input.** Messages are capped at 1 GiB (Go allows 8 GiB) and nesting at 10,000 levels, fewer on a thread with a small stack.
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model them.
 - **No `BigInteger`.** Throws `GobEncodeException` at schema derivation — fail-loud.
 - **Array length not preserved on decode.** Go `[3]int` decodes to `object?[3]`; the fixed-length annotation is lost (re-encoding with `GobFieldType.ArrayOf` restores wire fidelity).

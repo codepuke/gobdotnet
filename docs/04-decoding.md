@@ -38,6 +38,12 @@ encoder: `enc.Encode(gobObject)` reproduces an equivalent stream.
 `Decode()` throws `EndOfStreamException` when the stream is exhausted; `TryDecode`
 returns `false` instead. End of stream is never swallowed silently.
 
+Only a stream that ends exactly between values counts. A stream cut anywhere else —
+inside a message, inside a length prefix, or after a value's type definitions but
+before the value — is malformed, and `Decode()` throws `GobDecodeException`, as Go
+reports `io.ErrUnexpectedEOF`. `TryDecode` throws too: `false` always means a clean
+end.
+
 :::examples end-of-stream
 
 ## Interface values
@@ -48,6 +54,13 @@ automatically. Interface fields decode as `GobObject` with `GobType` set to the
 unqualified Go type name (`"Point"`); the qualified registration name
 (`"main.Point"`) travels on the wire but only the embedded type definition names
 the decoded object.
+
+Interfaces nest to any depth: an interface holding a struct holding another
+interface, or a slice or map of interfaces, decodes like any other value, as do
+scalars and slices held in an interface. Go splits such a value across messages
+when it has to define a type partway through; the decoder follows it. A recursive
+type, such as Go's `type Node struct { Val int; Next *Node }`, decodes to a
+`GobObject` whose schema refers to itself.
 
 :::examples interface-values
 
@@ -69,6 +82,14 @@ catch (GobDecodeException ex) { }
 try { dec.Decode<Point>(); }
 catch (InvalidCastException) { /* decoded value is not a Point */ }
 ```
+
+A stream decodes to `GobDecodeException`, never another exception type, however it is
+damaged: a count or length larger than the message, a type ID outside the `int` range
+or never defined, a type defined twice, a field number past the end of the struct, a
+message length over 1 GiB, or a value nested more than 10,000 levels deep (fewer if
+the thread's stack runs short first — a `StackOverflowException` would kill the
+process). Counts never drive an allocation on their own, so a forged length costs no
+more memory than the message that carries it.
 
 Exception hierarchy:
 

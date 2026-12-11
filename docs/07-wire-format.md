@@ -32,6 +32,13 @@ the whole point. These are the details that most often surprise people.
   `0x00` followed by the encoded value.
 - **Float bytes are reversed.** Go encodes floats as byte-reversed IEEE 754, then as an
   unsigned int, which compresses trailing zeros well.
+- **Interface values can span messages.** When an interface's concrete type is new,
+  Go ends the message at the type definition and continues the value in the next
+  one; inside another interface's value, each definition is a length-prefixed chunk
+  instead. The byte count before an interface's value is advisory (it covers only
+  the first chunk), so the decoder ignores it and reads the value in place, as Go
+  does. The encoder frames interface values the same way, so Go decodes nested
+  interfaces and slices and maps of interfaces from gobdotnet.
 - **Marshaler type names are unqualified** on the wire (`"Time"`, `"UUID"`) because Go
   derives them from `reflect.Type.Name()`. Interface concrete-type registration is the
   opposite — it uses the qualified name (`"main.Point"`).
@@ -40,6 +47,10 @@ the whole point. These are the details that most often surprise people.
 
 - **No async API.** `EncodeAsync` / `DecodeAsync` are explicitly out of scope. Use a
   thread-pool worker with the synchronous API if you need one.
+- **Bounded input.** A message may be at most 1 GiB (Go allows 8 GiB), and values
+  nest at most 10,000 levels deep, fewer on a thread with a small stack. Beyond
+  either, decoding throws `GobDecodeException`; encoding too deep a value throws
+  `GobEncodeException`.
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model
   them.
 - **No `BigInteger`.** Throws `GobEncodeException` at schema derivation — fail loud,

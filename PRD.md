@@ -802,22 +802,51 @@ Using `MemoryStream` for message-scoped reading is idiomatic and gives us bounds
 
 **Interface decoding** (the hardest part — see Lessons Learned):
 
-1. `string typeName = reader.ReadString()` — if empty, nil interface → return null.
-2. Read inline type definitions (no framing, raw bytes). Inline defs end when a **positive** type ID is read (signaling the concrete value's type ID):
+The decoder holds one message at a time in a shared buffer, as Go's does. Every read
+in a value is bounded by the message; running out mid-value is a `GobDecodeException`.
+
+1. `string typeName = buf.ReadString()` — if empty, nil interface → return null. A name
+   longer than 1024 bytes is rejected, as Go rejects it.
+2. Read the type sequence (`DecodeTypeSequence(isInterface: true)`), mirroring Go's
+   `decodeTypeSequence`. When the buffer is empty, pull the next message from the
+   stream. Read an int: if positive, it is the concrete type ID, and the loop ends.
+   If negative, decode the wire type for `-id`. Then, if the buffer is not empty, read
+   and skip one uint (the byte count Go writes when it flushes a nested definition).
    ```
    loop:
-     long raw_id = reader.ReadInt()
-     if raw_id < 0:
-       actual_id = -raw_id
-       wt = DecodeWireType(reader)
-       typeRegistry[actual_id] = wt
-     else:
-       // positive: this IS the concrete value's type id — stop inline def loop
-       concreteTypeId = raw_id
-       break
+     if buf.IsEmpty: ReceiveMessage()          // EOF here is a GobDecodeException
+     long id = buf.ReadInt()
+     if id >= 0: return id                     // the concrete type ID
+     ReceiveType(-id)                          // rejects id < 64 or already defined
+     if !buf.IsEmpty: buf.ReadUInt()            // skip the chunk length
    ```
-3. Read `uint byteCount` wrapper inside message payload.
-4. Decode struct payload of that many bytes.
+   At the top level a concrete type's first definition ends the message, so the value
+   continues in a later one. Inside another interface's concrete value, each
+   definition is followed by a length prefix.
+3. Read the `uint byteCount` and **ignore it**: it covers only the value's first chunk
+   when the concrete type has nested definitions of its own.
+4. Decode the value (`DecodeValue(concreteTypeId)`) in place on the shared buffer.
+   A struct ends at its 0 delta or at the end of the buffer.
+
+**Top-level values** follow the same loop with `isInterface: false`: a value message
+must hold only the type ID once a definition is read, or the decoder reports extra
+data. End of stream before the first byte of a message is `EndOfStreamException`
+(`TryDecode` returns false); end of stream anywhere else, including after type
+definitions but before their value, is a `GobDecodeException`.
+
+**Limits.** None of these are configurable.
+
+| Limit | Value | Go |
+|---|---|---|
+| Message length | 1 GiB (`MaxMessageLength`) | 8 GiB on 64-bit (`tooBig`) |
+| Nesting (structs, collections, interfaces) | 10,000, or less if the thread stack runs short | none; Go's stack grows |
+| Interface name | 1024 bytes | 1024 |
+| Type IDs | must fit in `int` | `int32` |
+| Element counts | must fit in the message; pre-allocation capped by a budget of one element per message byte | "length exceeds input size" |
+
+A `StackOverflowException` cannot be caught in .NET, so value nesting and schema
+building check `RuntimeHelpers.TryEnsureSufficientExecutionStack()` and throw a
+`GobDecodeException` (or, on the encoder, a `GobEncodeException`) instead.
 
 **Schema reconstruction:** Convert `StructWireType` → `GobSchema` (walk field type IDs recursively through `typeRegistry`).
 
@@ -849,8 +878,9 @@ _outerWriter.WriteRaw(payload);
 
 1. `EmitTypeDefinition(schema)` → typeId (idempotent via registry lookup).
 2. Encode payload into a `MemoryStream`.
-3. `EmitValue(typeId, payload)`.
-4. Emit deferred interface concrete-value messages.
+3. `EmitValue(typeId, payload)`. The payload buffer starts with the type ID, so an
+   interface field that has to define its concrete type can flush it as a complete
+   message (see Interface field encoding).
 
 **Struct payload encoding:**
 
@@ -869,19 +899,28 @@ _outerWriter.WriteRaw(payload);
 - Slice: `WriteUInt(count)` + each element.
 - Array: same as slice (length not transmitted).
 - Map: `WriteUInt(count)` + each key-value pair.
-- Interface: `EncodeInterfaceField(value, deferred)`.
+- Interface: `EncodeInterfaceValue(value, writer)` — in struct fields, slice and map
+  elements alike; a nil element is an empty name.
 - SemanticType: convert to wire primitive, encode that.
 
-**Interface field encoding:**
+**Interface field encoding** mirrors Go's `encodeInterface`:
 
 1. Get concrete type name (from `GobObject.GobType` or `[GobStruct]` attribute).
-2. Assign inline type ID.
-3. Write to current struct payload:
-   - `WriteString(goName)` — fully qualified Go type name.
-   - `WriteInt(-typeId)` — inline type def signal.
-   - Write wireType bytes for concrete struct (no framing).
-4. Append `(typeId, concretePayload)` to deferred list.
-5. After struct payload finalized, caller emits deferred messages as framed value messages.
+   `WriteString(goName)` — fully qualified Go type name.
+2. Define the concrete type if the stream has not seen it. Each definition is
+   appended (`-id` + wire type) to the buffer holding the interface, and that buffer is
+   then flushed into the enclosing sink as `uint length` + bytes. At the top level the
+   sink is the stream, so the flush ends the message and the value continues in the
+   next one. Inside another interface's concrete value, the sink is that interface's
+   buffer, so the flush becomes a delimited chunk.
+3. `WriteInt(typeId)` — the concrete type ID.
+4. Encode the concrete struct payload into a buffer of its own (with this interface's
+   buffer as the sink for any nested definitions), then write `uint length` + bytes.
+   No singleton wrapper: the concrete type is a struct.
+
+A recursive schema (a decoded `GobObject` whose field type refers back to its own
+schema) reserves its type ID when the cycle is found and sends the definition once its
+fields are known, still ahead of the value.
 
 **Zero-value detection:**
 
@@ -1053,9 +1092,9 @@ These are the gotchas that cost the most time during Python implementation. Addr
 
 ### 1. Interface Fields Use Two Different Framing Schemes
 
-Interface concrete-type definitions are embedded **inline** in the struct payload — not as separate framed messages. The inline defs have no byte-count framing; they flow directly into the struct payload bytes. Decoders detect the end of inline defs when a **positive** type ID is read (that positive int is the concrete value's type ID, not another type def signal). The concrete value is then wrapped in a uint byte-count prefix within the same message.
+Go's encoder writes a concrete type's definition into the buffer holding the interface value and flushes that buffer. At the top level the flush ends the message: the message holds the outer value up to the interface name plus the first definition, each further definition is a message of its own, and the value continues in the next message, starting with the concrete type ID. Inside another interface's concrete value, the flush goes into the enclosing buffer instead, so each definition is followed by a uint length prefix that a decoder skips.
 
-**The deferred message pattern:** The encoder accumulates pending concrete-value messages in a deferred list while encoding the struct payload. After the struct payload is fully built, the caller emits all deferred messages to the outer stream.
+So the decoder must keep one shared message buffer and pull the next message when it runs out mid-value, and the encoder must build each value message in a buffer that starts with the type ID so a mid-value flush is a complete message. An earlier "deferred message" design, which cut the struct body at the interface and sent the value as a separate message, lost every field after the interface and could not nest; Go rejected it.
 
 ### 2. Empty `CommonType.Name` for Collection Types
 
@@ -1095,7 +1134,7 @@ When encoding a nested struct as a field value within an outer struct, the inner
 
 ### 11. Interface Concrete Value Has an Inner Byte-Count Wrapper
 
-The concrete-value message for an interface has an additional `uint N` prefix inside the message payload, followed by `N` bytes of struct payload, then `0x00`. Go's decoder needs this byte count to parse the inline type defs that precede the concrete value message.
+After the concrete type ID comes a `uint N` byte count, then the value. Go's decoder reads and ignores it, and so must ours: when the concrete value itself holds an interface whose type is new, Go flushes the value's buffer mid-way, and `N` covers only the first chunk. Decode the value in place instead.
 
 ### 12. Bool Must Be Checked Before Int (and Unsigned Before Signed)
 
