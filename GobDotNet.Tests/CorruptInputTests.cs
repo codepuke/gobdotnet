@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.ExceptionServices;
 using GobDotNet;
 
 namespace GobDotNet.Tests;
@@ -506,7 +507,64 @@ public class CorruptInputTests
         }, 256 * 1024);
         thread.Start();
         thread.Join();
-        Assert.IsType<GobDecodeException>(caught);
+        var error = Assert.IsType<GobDecodeException>(caught);
+        // The message says what ran out and how to get more.
+        Assert.Contains("stack ran out", error.Message);
+        Assert.Contains("maxStackSize", error.Message);
+    }
+
+    private static byte[] NestedSlices(int depth) => Concat(
+        TypeDef(StructId, SliceType(StructId, StructId)),
+        Message(w =>
+        {
+            w.WriteInt(StructId);
+            w.WriteUInt(0);
+            for (int i = 0; i < depth - 1; i++)
+                w.WriteUInt(1);
+            w.WriteUInt(0);
+        }));
+
+    [Fact]
+    public void NestingAtTheDepthLimit_DecodesOnALargerStack()
+    {
+        // The example in docs/04-decoding.md: a 16 MiB stack reaches the limit.
+        byte[] bytes = NestedSlices(GobDecoder.MaxDepth);
+
+        object? value = null;
+        ExceptionDispatchInfo? error = null;
+        var thread = new Thread(() =>
+        {
+            try { value = Gob.Decode(bytes); }
+            catch (Exception ex) { error = ExceptionDispatchInfo.Capture(ex); }
+        }, maxStackSize: 16 * 1024 * 1024);
+        thread.Start();
+        thread.Join();
+        error?.Throw();
+
+        int depth = 0;
+        while (value is List<object?> list)
+        {
+            value = list.Count == 1 ? list[0] : null;
+            depth++;
+        }
+        Assert.Equal(GobDecoder.MaxDepth, depth);
+    }
+
+    [Fact]
+    public void NestingPastTheDepthLimit_IsRejectedOnAnyStack()
+    {
+        byte[] bytes = NestedSlices(GobDecoder.MaxDepth + 1);
+
+        Exception? caught = null;
+        var thread = new Thread(() =>
+        {
+            try { Gob.Decode(bytes); }
+            catch (Exception ex) { caught = ex; }
+        }, maxStackSize: 16 * 1024 * 1024);
+        thread.Start();
+        thread.Join();
+        var error = Assert.IsType<GobDecodeException>(caught);
+        Assert.Contains("more than 10000 levels", error.Message);
     }
 
     // ── Other corrupt values ──────────────────────────────────────────────────

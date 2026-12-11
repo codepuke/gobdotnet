@@ -10,7 +10,8 @@ public sealed class GobDecoder
     /// A self-referential type lets a hostile stream recurse once per input byte, and a
     /// stack overflow cannot be caught in .NET: it kills the process. Past this depth
     /// (or sooner, if the thread's stack runs low) decoding throws
-    /// <see cref="GobDecodeException"/>.
+    /// <see cref="GobDecodeException"/>. A level takes about 1 KiB of stack, so reaching
+    /// this limit takes a thread with a stack of about 16 MiB.
     /// </summary>
     internal const int MaxDepth = 10_000;
 
@@ -332,7 +333,11 @@ public sealed class GobDecoder
         if (++_depth > MaxDepth)
             throw new GobDecodeException($"Gob value is nested more than {MaxDepth} levels deep.");
         if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
-            throw new GobDecodeException($"Gob value is nested too deeply for the thread's stack ({_depth} levels).");
+            throw new GobDecodeException(
+                $"Gob value is nested {_depth} levels deep, and this thread's stack ran out. The " +
+                $"decoder takes about 1 KiB of stack per level; to decode values nested up to the " +
+                $"{MaxDepth:N0}-level limit, decode on a thread created with a larger stack, such as " +
+                "new Thread(work, maxStackSize: 16 * 1024 * 1024).");
     }
 
     private object DecodeStruct(int typeId, StructWireType wt)

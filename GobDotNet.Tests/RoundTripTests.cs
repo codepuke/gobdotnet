@@ -492,7 +492,8 @@ public class RoundTripTests
         }, 256 * 1024);
         thread.Start();
         thread.Join();
-        Assert.IsType<GobEncodeException>(caught);
+        var error = Assert.IsType<GobEncodeException>(caught);
+        Assert.Contains("maxStackSize", error.Message);
     }
 
     // ── GobDecoder custom codec (constructor path) ─────────────────────────────

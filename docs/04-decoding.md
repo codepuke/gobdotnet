@@ -163,6 +163,32 @@ the thread's stack runs short first — a `StackOverflowException` would kill th
 process). Counts never drive an allocation on their own, so a forged length costs no
 more memory than the message that carries it.
 
+### Deeply nested values
+
+The decoder recurses once per level of nesting, taking about 1 KiB of stack per level,
+and a stack overflow cannot be caught in .NET: it ends the process. So before each
+level the decoder checks the stack, and when the thread's stack runs out it throws
+`GobDecodeException` saying so. A thread's default stack is 1 MiB on Windows, room for
+about 1,000 levels, and on Linux usually 8 MiB (it follows `ulimit -s`), room for about
+8,500. To decode values nested up to the 10,000-level limit, decode on a thread
+created with a larger stack:
+
+```csharp
+object? value = null;
+ExceptionDispatchInfo? error = null;
+var thread = new Thread(() =>
+{
+    try { value = Gob.Decode(bytes); }
+    catch (Exception ex) { error = ExceptionDispatchInfo.Capture(ex); }
+}, maxStackSize: 16 * 1024 * 1024);
+thread.Start();
+thread.Join();
+error?.Throw();   // rethrows a decode error on the calling thread
+```
+
+An exception that escapes a `Thread` ends the process, so catch it inside and rethrow
+it after `Join`. The encoder checks its stack the same way, and the same fix applies.
+
 Exception hierarchy:
 
 ```

@@ -944,7 +944,10 @@ map), and each decoded value copies it.
 
 A `StackOverflowException` cannot be caught in .NET, so value nesting and schema
 building check `RuntimeHelpers.TryEnsureSufficientExecutionStack()` and throw a
-`GobDecodeException` (or, on the encoder, a `GobEncodeException`) instead.
+`GobDecodeException` (or, on the encoder, a `GobEncodeException`) instead. Its message
+says the thread's stack ran out and how to get more: a level takes about 1 KiB, so a
+`new Thread(work, maxStackSize: 16 * 1024 * 1024)` reaches the 10,000-level limit. The
+decoder stays recursive; an iterative rewrite is not planned.
 
 **Schema reconstruction:** Convert `StructWireType` → `GobSchema` (walk field type IDs recursively through `typeRegistry`).
 

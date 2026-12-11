@@ -53,6 +53,17 @@ the whole point. These are the details that most often surprise people.
   nest at most 10,000 levels deep, fewer on a thread with a small stack. Beyond
   either, decoding throws `GobDecodeException`; encoding too deep a value throws
   `GobEncodeException`.
+- **Nesting depth differs between the ports.** Each port caps how deeply a value may
+  nest, and each is bounded in practice by its runtime's stack:
+
+  | Port | Depth limit | Configurable | Bounded in practice by |
+  |---|---|---|---|
+  | gobts | 1,000 | yes, an option | the JavaScript engine's stack |
+  | pygob | 10,000 | yes, an option | Python's recursion limit: about 400 to 500 levels at the default |
+  | gobdotnet | 10,000 | no, a constant | the thread's stack: about 1 KiB per level |
+
+  Past the stack, gobdotnet throws `GobDecodeException`; decode on a thread with a
+  16 MiB stack to reach its limit. See [Decoding](decoding).
 - **Struct fields in proportion to input.** Go omits zero fields, so a struct value
   with thousands of fields can take two bytes, and each field still decodes to its
   zero value. A decoder fills in at most 1,048,576 struct fields plus 64 per byte it

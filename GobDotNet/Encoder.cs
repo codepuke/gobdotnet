@@ -72,7 +72,9 @@ public sealed class GobEncoder
     private static void EnsureStack()
     {
         if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
-            throw new GobEncodeException("Value is nested too deeply to encode on this thread's stack.");
+            throw new GobEncodeException(
+                "Value is nested too deeply to encode: this thread's stack ran out. Encode on a " +
+                "thread created with a larger stack, such as new Thread(work, maxStackSize: 16 * 1024 * 1024).");
     }
 
     public void Register(string goName, GobSchema schema)
