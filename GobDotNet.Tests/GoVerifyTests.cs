@@ -473,6 +473,20 @@ public class GoVerifyTests
         }
     }
 
+    // ── Nil interface map keys ──────────────────────────────────────────────
+
+    [SkippableFact]
+    public void GoVerify_GobNilMapKey_IsANilInterfaceKeyInGo()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        var data = Gob.Encode(new Dictionary<object, long> { [GobNil.Value] = 1, [GobNilTests.Point(1, 2)] = 2 });
+
+        var map = RunGoVerify("map_nil_key", data);
+        Assert.Equal(1, map.GetProperty("<nil>").GetInt64());
+        Assert.Equal(2, map.GetProperty("{1 2}").GetInt64());
+    }
+
     // ── Marshaler values decoded from Go and re-encoded ─────────────────────
 
     private static void AssertSameJson(JsonElement expected, JsonElement actual) =>

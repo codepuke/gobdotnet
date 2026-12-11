@@ -517,20 +517,6 @@ public class CorruptInputTests
         AssertDecodeError(Message(w => { w.WriteInt(BootstrapTypeIds.Int); w.WriteUInt(1); w.WriteInt(5); }));
     }
 
-    [Fact]
-    public void NilInterfaceMapKey_IsADecodeError()
-    {
-        // Go encodes map[any]int{nil: 1}; a Dictionary cannot hold a null key.
-        var def = TypeDef(StructId, new WireType(MapT: new MapWireType(new CommonType("", StructId),
-            BootstrapTypeIds.Interface, BootstrapTypeIds.Int)));
-        AssertDecodeError(Concat(def, Message(w =>
-        {
-            w.WriteInt(StructId);
-            w.WriteUInt(0);
-            w.WriteUInt(1); w.WriteUInt(0); w.WriteInt(1);
-        })));
-    }
-
     private static byte[] TopLevelTime(byte[] blob)
     {
         var def = TypeDef(StructId, new WireType(GobEncoderT: new MarshalerWireType(new CommonType("Time", StructId))));

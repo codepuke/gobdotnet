@@ -186,7 +186,7 @@ Our codec registry keys use the unqualified form to match Go's wire convention.
 | `[]byte` | `byte[]` | |
 | `[]T` | `List<T>` or `T[]` | Decoded as `List<T>`; encoded from any `IEnumerable<T>` |
 | `[N]T` | `T[]` | Fixed-length array; length not preserved in decoded value |
-| `map[K]V` | `Dictionary<TKey, TValue>` | |
+| `map[K]V` | `Dictionary<TKey, TValue>` | Decoded as `Dictionary<object, object?>`; a nil interface key becomes `GobNil.Value` |
 | `struct` | Attributed POCO or `GobObject` | `[GobStruct("TypeName")]` for encoding; decoded to POCO if registered |
 | `interface{}` | `object?` | Decoded inner value; structs become `GobObject` or registered POCO |
 | `GobEncoder` / `BinaryMarshaler` / `TextMarshaler` | `GobEncoded` or custom type if codec registered | |
@@ -286,6 +286,21 @@ public sealed class GobObject : IReadOnlyDictionary<string, object?>
                      IEnumerable<KeyValuePair<string, object?>> fields);
 }
 ```
+
+### GobNil
+
+```csharp
+/// <summary>Stands in for a nil interface map key, which a Dictionary cannot hold.</summary>
+public sealed class GobNil
+{
+    public static readonly GobNil Value;     // the one instance, like DBNull.Value
+    public override string ToString();       // "nil"
+}
+```
+
+Go's `map[any]int{nil: 1}` is valid gob. The decoder puts `GobNil.Value` where the nil
+key was, and the encoder writes `GobNil.Value` as a nil interface wherever an
+interface value goes (as a struct field it is a zero value, and omitted).
 
 ### GobEncoded
 

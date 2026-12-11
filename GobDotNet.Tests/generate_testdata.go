@@ -560,6 +560,18 @@ func main() {
 		func(e *gob.Encoder) { must(e.Encode(timeline)) },
 		M{"type": "struct", "gob_type": "Timeline", "value": M{"Events": timelineJSON}})
 
+	// --- A nil interface map key ---
+	// Written with the nil entry first: its key is a zero name length, and its
+	// value 1 is the byte 2, just before the "a" entry's concrete type name.
+	genOrdered(dir, "map_nil_key", containing("\x00\x02\x06string"),
+		func(e *gob.Encoder) { must(e.Encode(map[any]int{nil: 1, "a": 2})) },
+		M{
+			"type":      "map",
+			"key_type":  "interface",
+			"elem_type": "int",
+			"value":     []M{{"key": nil, "value": 1}, {"key": "a", "value": 2}},
+		})
+
 	fmt.Println("Done generating test data.")
 }
 
@@ -619,6 +631,11 @@ func inOrder(markers ...string) func([]byte) bool {
 		}
 		return true
 	}
+}
+
+// containing reports whether the encoding contains marker.
+func containing(marker string) func([]byte) bool {
+	return func(data []byte) bool { return bytes.Contains(data, []byte(marker)) }
 }
 
 // genMulti is like gen but writes multiple gob values with a shared encoder,

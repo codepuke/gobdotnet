@@ -168,6 +168,24 @@ public sealed class GobEncoded
     }
 }
 
+/// <summary>
+/// Stands in for a nil interface used as a map key, which a
+/// <see cref="Dictionary{TKey, TValue}"/> cannot hold as <c>null</c>. Go's
+/// <c>map[any]int{nil: 1}</c> decodes to a dictionary whose key is
+/// <see cref="Value"/>, and the encoder writes <see cref="Value"/> as a nil
+/// interface wherever an interface value goes.
+/// </summary>
+public sealed class GobNil
+{
+    /// <summary>The one instance, like <see cref="DBNull.Value"/>.</summary>
+    public static readonly GobNil Value = new();
+
+    private GobNil() { }
+
+    /// <summary>Returns <c>"nil"</c>, as Go prints a nil interface key.</summary>
+    public override string ToString() => "nil";
+}
+
 /// <summary>The marshaler kinds, as <see cref="GobEncoded.Kind"/> and <see cref="IGobCodec.MarshalerType"/> name them.</summary>
 internal static class MarshalerKinds
 {

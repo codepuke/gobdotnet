@@ -416,6 +416,20 @@ func run(testName string, data []byte) {
 		}
 		writeOK(map[string]any{"Events": events})
 
+	// A map with interface keys, one of them nil. Keys are reported as Go
+	// prints them: "<nil>" for the nil key.
+	case "map_nil_key":
+		v, err := decode[map[any]int](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		out := make(map[string]int, len(v))
+		for k, n := range v {
+			out[fmt.Sprint(k)] = n
+		}
+		writeOK(out)
+
 	case "wrapper":
 		v, err := decode[Wrapper](data)
 		if err != nil {

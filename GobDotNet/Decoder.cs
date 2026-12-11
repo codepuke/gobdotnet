@@ -383,9 +383,8 @@ public sealed class GobDecoder
         {
             if (_buf.IsEmpty)
                 throw new GobDecodeException($"Map length {count} exceeds the input ({i} entries present).");
-            var key = DecodeFieldValue(wt.Key)
-                ?? throw new GobDecodeException(
-                    "Map has a nil interface key, which Dictionary<object, object?> cannot hold.");
+            // A Dictionary cannot hold a null key; a nil interface key becomes GobNil.Value.
+            var key = DecodeFieldValue(wt.Key) ?? GobNil.Value;
             dict[key] = DecodeFieldValue(wt.Elem);
         }
         return dict;

@@ -373,6 +373,8 @@ Console.WriteLine(inner.GobType);   // "Point"
 Console.WriteLine(inner["X"]);      // 7L
 ```
 
+A nil interface used as a map key, as in Go's `map[any]int{nil: 1}`, decodes to the key `GobNil.Value`, since a `Dictionary` cannot hold `null`. It prints as `nil`, and the encoder writes it back as a nil interface.
+
 ### Encoding (C# → Go)
 
 Before encoding a struct that contains an `interface{}` field, register the concrete type's qualified Go name and its schema:

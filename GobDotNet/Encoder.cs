@@ -360,7 +360,7 @@ public sealed class GobEncoder
     /// </summary>
     private void EncodeInterfaceValue(object? value, GobWriter writer)
     {
-        if (value is null)
+        if (value is null or GobNil)
         {
             writer.WriteUInt(0); // nil interface: empty name
             return;
@@ -594,7 +594,7 @@ public sealed class GobEncoder
 
     private static bool IsZeroValue(GobFieldType ft, object? value)
     {
-        if (value == null) return true;
+        if (value is null or GobNil) return true;
         if (ft is PrimitiveType p) return p.BootstrapId switch
         {
             BootstrapTypeIds.Bool    => value is false,

@@ -1,0 +1,15 @@
+{
+  "elem_type": "int",
+  "key_type": "interface",
+  "type": "map",
+  "value": [
+    {
+      "key": null,
+      "value": 1
+    },
+    {
+      "key": "a",
+      "value": 2
+    }
+  ]
+}
