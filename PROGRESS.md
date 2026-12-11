@@ -13,13 +13,13 @@ Working log for implementing gobdotnet. Claude Code reads this at the start of e
 
 ## Current state
 
-**Phase:** Phase 8 complete. All 8 phases done. **299 tests passing** (283 + 16 new snippet examples), incl. 17 go_verify cross-validation tests.
-**Last session:** 2026-08-20
+**Phase:** Phase 8 complete. All 8 phases done. **403 tests passing**, incl. 24 go_verify cross-validation tests and 34 hostile-input tests (`CorruptInputTests.cs`).
+**Last session:** 2026-12-11
 **Branch:** main
 
-**Next session should start with:** (1) CI/CD pipeline setup, (2) NuGet package prep, (3) API polish pass. The encoder-side custom codec gap logged under Discovered work was fixed on 2026-08-20.
+**Next session should start with:** (1) CI/CD pipeline setup, (2) NuGet package prep, (3) API polish pass. The 2026-12-11 entries under Discovered work are small follow-ups, none blocking.
 
-> **Environment note:** `dotnet` 10.0.400 is installed system-wide at `/opt/homebrew/bin/dotnet` and is on `PATH`; plain `dotnet` commands work with no setup. A per-user copy at `~/.dotnet` (from an earlier `dotnet-install.sh` run) may still exist but is not required.
+> **Environment note:** on the macOS machine, `dotnet` 10.0.400 is installed system-wide at `/opt/homebrew/bin/dotnet` and is on `PATH`. On the Linux (WSL) machine there is no system `dotnet`: SDK 10.0.405 is in `~/.dotnet` (installed with `dotnet-install.sh`, no sudo), so run `export PATH=$HOME/.dotnet:$PATH` first.
 
 ---
 
@@ -34,7 +34,7 @@ See PRD §Implementation Plan → Phase 4.
 - [x] Message emission using `MemoryStream` for clean byte-count prefixing.
 - [x] Struct payload encoding with correct delta arithmetic and zero-value omission.
 - [x] Field value encoding for all primitive and composite types.
-- [x] Interface field encoding with deferred message pattern.
+- [x] Interface field encoding (deferred message pattern; replaced 2026-12-11 by Go's flush-based framing).
 - [x] `CommonType` empty-name shortcut for collection wire types (delta=2).
 - [x] `EncoderTests.cs` — encoder output is byte-identical to Go for scalars; structurally identical for non-scalars.
 - [x] `RoundTripTests.cs` — encode + decode on C# only; catches asymmetric bugs.
@@ -187,7 +187,7 @@ _(empty — all phases complete)_
 
 ## Discovered work
 
-- **Interface deferred-message pattern**: Go's gob encoder splits interface field encoding across two top-level messages. Message N contains the struct body (with inline type defs for the interface's concrete type); Message N+1 carries the concrete value with an inner byte-count wrapper. The `GobDecoder` now handles both the inline pattern (positive typeId in the struct body) and the deferred pattern (body exhausted, concrete value follows). The struct body may end at EOS (no explicit `0x00` terminator) when an interface field fills the remaining bytes — `DecodeStructPayload` now treats EOS as struct end.
+- **Interface deferred-message pattern** (superseded 2026-12-11; see below and the Session 11 handoff): Go's gob encoder splits interface field encoding across two top-level messages. Message N contains the struct body (with inline type defs for the interface's concrete type); Message N+1 carries the concrete value with an inner byte-count wrapper. The `GobDecoder` now handles both the inline pattern (positive typeId in the struct body) and the deferred pattern (body exhausted, concrete value follows). The struct body may end at EOS (no explicit `0x00` terminator) when an interface field fills the remaining bytes — `DecodeStructPayload` now treats EOS as struct end.
 
 - **Singleton wrapper for top-level marshalers**: `GobEncoder`/`BinaryMarshaler`/`TextMarshaler` values encoded at the top level have a `0x00` singleton wrapper prefix (same as other non-struct scalars) before the `ReadBytes()` length+data. `DecodeMarshalerValue` is correct for field use (no wrapper); `DecodeValue` now consumes the wrapper before delegating.
 
@@ -207,15 +207,26 @@ _(empty — all phases complete)_
 
   Note for whoever syncs: `cmd/sync` reads each repo **at the git ref pinned in `codepuke/sources.json` (`main`)**, so nothing here is visible to codepuke until it is committed and on `main`.
 
+- **Interface framing, hostile input and nesting (fixed 2026-12-11).** The decoder assumed one level of interface: a nested interface whose concrete type was new failed ("Field index 9 out of range for Outer"), a slice or map of interfaces inside an interface silently ended the stream, scalars and slices in an interface decoded as zero values, and a recursive type (`Next *Node`) overflowed the stack, killing the process. The decoder now mirrors Go's `decodeTypeSequence` over one shared message buffer (see PRD Phase 3). The encoder had the matching bugs (fields after a new-type interface dropped, interface elements of slices and maps written as nothing, types sent at the top level defined again inside an interface), so Go rejected those shapes; it now flushes like Go's `encodeInterface`. Hostile input is bounded: counts and lengths checked against the message, type IDs in `int` range, 1 GiB message cap, 10,000-level nesting and `TryEnsureSufficientExecutionStack`. Truncation anywhere but between messages is `GobDecodeException`.
+
+- **Follow-ups found 2026-12-11, not done:**
+  - **Recursive `[GobStruct]` classes cannot derive a schema.** With the reflection path, a C# class with a property of its own type (`Node? Next`) makes `GobFieldTypeHelper.FromCSharpType` call `GobSchema.For` on the same type without end — a `StackOverflowException` (confirmed). The generator's emitted `__GobSchema` initializer would read its own static field while it is still null (`StructOf(Node.__GobSchema)`; not run). Decoded recursive `GobObject`s encode fine, since their schema is already cyclic; only derivation from C# types is affected. Fix: register the schema before deriving its fields, as `GobDecoder.SchemaFor` does.
+  - **The encoder can only put structs in an interface.** `EncodeInterfaceValue` needs a `GobObject` or a `[GobStruct]` instance; Go's `Box{Value: 42}` or `Box{Value: []int{1}}` (which the decoder now reads) cannot be written. Needs a way to name a non-struct concrete type (Go registers `int` as `"int"`, `[]int` as `"[]int"`).
+  - **Nil interface map keys are unrepresentable.** Go's `map[any]int{nil: 1}` is valid gob; `Dictionary<object, object?>` cannot hold a null key, so the decoder throws `GobDecodeException` rather than an `ArgumentNullException`.
+  - **`TimeCodec` range.** Go `time.Time` values outside `DateTimeOffset`'s range (years before 1 or after 9999) are now a `GobDecodeException` rather than an `ArgumentOutOfRangeException`, but are still not decodable. A wider representation would need an API decision.
+  - **Legitimate deep nesting is limited by the thread's stack, not just `MaxDepth`.** On a 1 MiB stack the decoder stops near 900–1,400 slice levels (Debug/Release) and 600–900 interface levels; the main thread's 8 MiB reaches 10,000. Callers decoding very deep data should use a thread with a larger stack. Converting the recursion to an explicit stack would remove the limit.
+
 ---
 
 ## Decisions log
 
 - **2026-04-17**: Targeted `net10.0` instead of PRD's `net8.0` — installed .NET is 10. No functional impact.
 - **2026-04-17**: Used `ICodecObjectDecoder` internal interface to avoid reflection on `ReadOnlySpan<byte>` — `MethodInfo.Invoke` can't box ref structs.
-- **2026-04-17**: `DeferredInterface` private class in `GobDecoder` — placeholder for interface fields whose concrete value arrives in a subsequent top-level message. `SubstituteDeferreds` walks the object graph after all deferreds are resolved.
-- **2026-04-18**: Interface concrete types in `GobEncoder` must have ONLY an inline type def (inside the struct body), never a top-level type def message. Go's decoder returns "gob: duplicate type received" if the same type ID is registered twice. Tracked via `_topLevelSchemas` vs `_inlineSchemas` HashSets.
+- **2026-04-17** (superseded 2026-12-11): `DeferredInterface` private class in `GobDecoder` — placeholder for interface fields whose concrete value arrives in a subsequent top-level message. `SubstituteDeferreds` walks the object graph after all deferreds are resolved.
+- **2026-04-18** (superseded 2026-12-11; the `_topLevelSchemas` set was never filled, so a type sent at the top level was defined again inside an interface): Interface concrete types in `GobEncoder` must have ONLY an inline type def (inside the struct body), never a top-level type def message. Go's decoder returns "gob: duplicate type received" if the same type ID is registered twice. Tracked via `_topLevelSchemas` vs `_inlineSchemas` HashSets.
 - **2026-04-18**: `GobSchema.For(Type)` reflection fallback placed in `Types.cs` (alongside the schema class) rather than in `Encoder.cs`, so the decoder can also call it when registering POCOs.
+- **2026-12-11**: Decoder and encoder interface framing follow Go's `decodeTypeSequence` / `encodeInterface` exactly: one shared message buffer on decode (pull the next message when it empties mid-value; skip a uint after a nested definition; ignore the interface byte count), flush-on-definition on encode. Every type ID is checked once, in `ReceiveType`: below 64 or already defined is an error, as in Go.
+- **2026-12-11**: Hostile-input limits are constants, not options: `MaxMessageLength` 1 GiB (Go's `tooBig` is 8 GiB, but a .NET array holds at most ~2 GiB and one message is read whole), `MaxDepth` 10,000 plus `RuntimeHelpers.TryEnsureSufficientExecutionStack()`, since a `StackOverflowException` cannot be caught. Schema building has no `catch`/`finally` in its recursion: a rethrow at every level used enough stack during unwinding to overflow on a 30,000-deep type chain. An abandoned build is detected at the next `Decode` instead.
 - **2026-08-20**: `GobEncoder.RegisterCodec<T>` wraps external codecs in `CodecEncoderAdapter<T>` so public `IGobCodec<T>` implementations can encode, not just the built-ins that implement the internal `ICodecObjectEncoder`. Applied (after being surfaced under Discovered work) because the harmonized `custom-marshaler` snippet needs a C#-side round-trip. Constructor-passed codecs intentionally keep the old behaviour.
 
 ---
@@ -295,3 +306,11 @@ _(empty — all phases complete)_
 - Verified: `dotnet test` 299 passed / 0 failed / 0 skipped, including all 17 go_verify tests; snippet markers audited (16 start/end pairs, no duplicate topics; all referenced from docs/ and all docs references resolve)
 - Partial / blocked: none
 - Next session: CI/CD pipeline setup or NuGet package prep
+
+### 2026-12-11 (Session 11)
+- **Summary of changes:** Nested interfaces now decode and encode the way Go frames them (an interface value can span messages; the interface byte count is advisory). Hostile input can no longer crash the process or escape as a non-gob exception: type IDs, field deltas, counts, lengths, message size and nesting depth are all bounded and reported as `GobDecodeException`, and a stream cut anywhere but between messages is a `GobDecodeException`, not a clean end. The encoder now handles nested interfaces, slices and maps of interfaces, types reused across top level and interface, and recursive schemas, all verified by go_verify.
+- Worked on: cross-port audit of interface framing and untrusted-input handling (the same bugs were found in the TypeScript and Python ports).
+- Completed: commits `e52b38e` (decoder: `GobBuffer` message cursor, `DecodeTypeSequence`, `ReceiveType`, depth/stack limits, cyclic schemas; new fixtures `interface_nested*`, `interface_scalar`, `interface_slice`, `interface_multi_defs`, `interface_toplevel`, `recursive_type`; `CorruptInputTests.cs`), `f73e543` (encoder interface framing; 6 go_verify + 6 round-trip tests; `NestedInterfaceShapes.cs`), `768f5cb` (recursive schema encoding, encoder stack guard; go_verify `recursive_type`), `59301dc` (docs/04, docs/07, README, PRD).
+- Verified: before the fixes, 58 of the new decoder tests failed and 3 crashed the test host with a stack overflow; all 12 new encoder tests failed (6 rejected by Go). After: `dotnet test` 403 passed / 0 failed / 0 skipped, including 24 go_verify tests. No new build warnings. Snippet markers untouched.
+- Partial / blocked: none; follow-ups under Discovered work ("Follow-ups found 2026-12-11").
+- Next session: CI/CD or NuGet prep.
