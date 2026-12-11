@@ -161,7 +161,7 @@ public class WireTests
     }
 
     private static WireType Decode(byte[] bytes) =>
-        WireTypeDecoder.Decode(new GobReader(new MemoryStream(bytes)));
+        WireTypeDecoder.Decode(new GobBuffer(bytes));
 
     // ── Struct wire type ──────────────────────────────────────────────────────
 

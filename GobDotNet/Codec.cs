@@ -89,9 +89,15 @@ internal sealed class GobWriter(Stream stream)
 /// <summary>
 /// Low-level reader for gob primitive types. Not thread-safe; callers must synchronize.
 /// Throws <see cref="EndOfStreamException"/> when the stream is exhausted.
+/// The decoder uses it only for message framing (<see cref="TryReadUInt"/> and
+/// <see cref="ReadMessageBody"/>); message bodies are read through <see cref="GobBuffer"/>.
 /// </summary>
 internal sealed class GobReader(Stream stream)
 {
+    // Message bodies longer than this are read a chunk at a time, so a forged
+    // length costs only as much memory as the stream actually delivers.
+    internal const int MessageChunkSize = 1 << 20;
+
     private readonly byte[] _buf = new byte[8];
 
     private byte ReadByte()
@@ -151,7 +157,7 @@ internal sealed class GobReader(Stream stream)
     {
         ulong len = ReadUInt();
         if (len == 0) return string.Empty;
-        byte[] bytes = ReadRaw((int)len);
+        byte[] bytes = ReadRaw(CheckedLength(len));
         return Encoding.UTF8.GetString(bytes);
     }
 
@@ -159,7 +165,64 @@ internal sealed class GobReader(Stream stream)
     {
         ulong len = ReadUInt();
         if (len == 0) return [];
-        return ReadRaw((int)len);
+        return ReadRaw(CheckedLength(len));
+    }
+
+    // A length that does not fit in an int must not wrap to a small or negative one.
+    private static int CheckedLength(ulong len) => len <= int.MaxValue
+        ? (int)len
+        : throw new GobDecodeException($"Length {len} is too large.");
+
+    /// <summary>
+    /// Reads a uint that starts a new item, such as a message length. Returns false
+    /// at a clean end of stream, before the item's first byte. A stream that ends
+    /// inside the uint is truncated: that throws <see cref="GobDecodeException"/>,
+    /// not <see cref="EndOfStreamException"/>.
+    /// </summary>
+    public bool TryReadUInt(out ulong value)
+    {
+        value = 0;
+        int first = stream.ReadByte();
+        if (first == -1) return false;
+        if (first <= 0x7F)
+        {
+            value = (ulong)first;
+            return true;
+        }
+
+        int n = 256 - first;
+        if (n > 8) throw new GobDecodeException($"Oversized uint length byte: {first}");
+        for (int i = 0; i < n; i++)
+        {
+            int b = stream.ReadByte();
+            if (b == -1)
+                throw new GobDecodeException("Unexpected end of gob stream inside a message length.");
+            value = (value << 8) | (byte)b;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Reads a message body of <paramref name="length"/> bytes. Bodies over
+    /// <see cref="MessageChunkSize"/> are read in chunks, growing the buffer as data
+    /// arrives, so a length the stream does not back allocates little. A stream that
+    /// ends early is truncated and throws <see cref="GobDecodeException"/>.
+    /// </summary>
+    public byte[] ReadMessageBody(int length)
+    {
+        byte[] body = new byte[Math.Min(length, MessageChunkSize)];
+        int filled = 0;
+        while (filled < length)
+        {
+            if (filled == body.Length)
+                Array.Resize(ref body, (int)Math.Min(2L * body.Length, length));
+            int got = stream.Read(body, filled, body.Length - filled);
+            if (got == 0)
+                throw new GobDecodeException(
+                    $"Unexpected end of gob stream: message of {length} bytes is truncated after {filled}.");
+            filled += got;
+        }
+        return body;
     }
 
     public byte[] ReadRaw(int n)
@@ -174,5 +237,131 @@ internal sealed class GobReader(Stream stream)
             read += got;
         }
         return buf;
+    }
+}
+
+/// <summary>
+/// Cursor over the body of the message being decoded, the counterpart of
+/// encoding/gob's decoder buffer. A value can span messages (an interface whose
+/// concrete type is new continues in a later message), so the decoder keeps one
+/// buffer and <see cref="Load"/>s each message into it as it arrives.
+/// Reading past the end of the body is corrupt data, not the end of the stream, so it
+/// throws <see cref="GobDecodeException"/>; <see cref="EndOfStreamException"/> is
+/// reserved for a clean end between values. Not thread-safe; callers must synchronize.
+/// </summary>
+internal sealed class GobBuffer
+{
+    private byte[] _data;
+    private int _pos;
+
+    public GobBuffer() : this([]) { }
+
+    public GobBuffer(byte[] data) => _data = data;
+
+    /// <summary>Bytes left in the current message.</summary>
+    public int Remaining => _data.Length - _pos;
+
+    public bool IsEmpty => _pos >= _data.Length;
+
+    /// <summary>Replaces the contents with the body of the next message.</summary>
+    public void Load(byte[] data)
+    {
+        _data = data;
+        _pos = 0;
+    }
+
+    /// <summary>Discards whatever is left of the current message.</summary>
+    public void Clear() => Load([]);
+
+    public ulong ReadUInt()
+    {
+        if (_pos >= _data.Length)
+            throw new GobDecodeException("Gob message ended in the middle of a value.");
+        byte b = _data[_pos++];
+        if (b <= 0x7F) return b;
+
+        int n = 256 - b;
+        if (n > 8) throw new GobDecodeException($"Oversized uint length byte: {b}");
+        if (n > Remaining)
+            throw new GobDecodeException($"Gob message ended inside a {n}-byte uint.");
+        ulong result = 0;
+        for (int i = 0; i < n; i++)
+            result = (result << 8) | _data[_pos++];
+        return result;
+    }
+
+    public long ReadInt()
+    {
+        ulong u = ReadUInt();
+        // Reverse zigzag: odd → negative, even → non-negative
+        if ((u & 1) != 0)
+            return ~(long)(u >> 1);
+        return (long)(u >> 1);
+    }
+
+    /// <summary>
+    /// Reads a type ID. Gob type IDs are int32; anything outside that range is corrupt
+    /// and must not be truncated into a valid ID. int.MinValue is rejected too, since
+    /// its negation (a definition's ID) overflows.
+    /// </summary>
+    public int ReadTypeId()
+    {
+        long id = ReadInt();
+        if (id is < -int.MaxValue or > int.MaxValue)
+            throw new GobDecodeException($"Type ID {id} is out of range.");
+        return (int)id;
+    }
+
+    public double ReadFloat()
+    {
+        ulong reversed = ReadUInt();
+        // Byte-reverse back to standard IEEE 754 layout.
+        ulong bits = BinaryPrimitives.ReverseEndianness(reversed);
+        return BitConverter.UInt64BitsToDouble(bits);
+    }
+
+    public Complex ReadComplex()
+    {
+        double real = ReadFloat();
+        double imaginary = ReadFloat();
+        return new Complex(real, imaginary);
+    }
+
+    public bool ReadBool() => ReadUInt() != 0;
+
+    public string ReadString()
+    {
+        int len = ReadLength("string");
+        if (len == 0) return string.Empty;
+        string s = Encoding.UTF8.GetString(_data, _pos, len);
+        _pos += len;
+        return s;
+    }
+
+    public byte[] ReadBytes()
+    {
+        int len = ReadLength("byte slice");
+        if (len == 0) return [];
+        byte[] bytes = _data.AsSpan(_pos, len).ToArray();
+        _pos += len;
+        return bytes;
+    }
+
+    /// <summary>Skips <paramref name="n"/> bytes, which must lie within the message.</summary>
+    public void Skip(ulong n, string what)
+    {
+        if (n > (ulong)Remaining)
+            throw new GobDecodeException($"{what} of {n} bytes overruns the {Remaining} bytes left in the message.");
+        _pos += (int)n;
+    }
+
+    // A string or byte-slice length must fit in what is left of the message, which also
+    // keeps it from driving an allocation larger than the input.
+    private int ReadLength(string what)
+    {
+        ulong len = ReadUInt();
+        if (len > (ulong)Remaining)
+            throw new GobDecodeException($"Length {len} of {what} overruns the {Remaining} bytes left in the message.");
+        return (int)len;
     }
 }

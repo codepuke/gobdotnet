@@ -1,23 +1,60 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace GobDotNet;
 
 public sealed class GobDecoder
 {
+    /// <summary>
+    /// Deepest nesting of structs, slices, arrays, maps and interfaces a value may have.
+    /// A self-referential type lets a hostile stream recurse once per input byte, and a
+    /// stack overflow cannot be caught in .NET: it kills the process. Past this depth
+    /// (or sooner, if the thread's stack runs low) decoding throws
+    /// <see cref="GobDecodeException"/>.
+    /// </summary>
+    internal const int MaxDepth = 10_000;
+
+    /// <summary>
+    /// Largest message body accepted. encoding/gob's limit is 8 GiB on 64-bit platforms
+    /// and 1 GiB on 32-bit ones; a .NET array tops out near 2 GiB, so this port uses 1 GiB.
+    /// </summary>
+    internal const int MaxMessageLength = 1 << 30;
+
+    // encoding/gob caps an interface's concrete type name at 1024 bytes.
+    private const int MaxInterfaceNameLength = 1024;
+
+    // encoding/gob's firstUserId: lower IDs are reserved for its bootstrap types.
+    private const int FirstUserTypeId = 64;
+
+    // A container's element count comes off the wire, so it pre-allocates at most this
+    // many elements, and only from the per-value budget below; past either, it grows as
+    // elements arrive.
+    private const int MaxPreallocation = 1 << 16;
+
     private readonly GobReader _reader;
+    // The body of the message being decoded, shared by every level of a value the way
+    // encoding/gob shares its decoder buffer: an interface whose concrete type is new
+    // to the stream continues in the next message, and the enclosing value carries on
+    // from there.
+    private readonly GobBuffer _buf = new();
     private readonly Dictionary<int, WireType?> _typeRegistry = new();
+    private readonly Dictionary<int, GobSchema> _schemas = new();
+    // Types whose schema or field type is being built. Left non-empty only when an
+    // exception abandoned a build, whose unfinished schemas are then discarded. (No
+    // catch or finally blocks in the recursion: handling an exception at every level of
+    // a deep recursion costs stack of its own.)
+    private readonly HashSet<int> _typesInProgress = new();
     private readonly Dictionary<string, Type> _typeMap = new();
     // Store codec decoders as delegates to avoid reflection on ReadOnlySpan<byte> methods.
     private readonly Dictionary<string, Func<byte[], object>> _codecDecoders;
-    private readonly Queue<DeferredInterface> _pendingInterfaces = new();
     private readonly object _lock = new();
 
-    // Placeholder for interface fields whose concrete value arrives in a subsequent top-level message.
-    private sealed class DeferredInterface
-    {
-        public object? Value { get; set; }
-    }
+    private int _depth;
+    // Elements the current value may still pre-allocate: one per byte of the messages it
+    // has read. Every element takes at least one byte, so a genuine value never needs
+    // more, and a forged count cannot allocate beyond the input, however deeply nested.
+    private long _allocBudget;
 
     public GobDecoder(Stream stream, IReadOnlyDictionary<string, IGobCodec>? codecs = null)
     {
@@ -56,45 +93,27 @@ public sealed class GobDecoder
             _codecDecoders[typeName] = data => new GobEncoded(typeName, data);
     }
 
+    /// <summary>
+    /// Decodes the next value in the stream, reading the type definitions that precede it.
+    /// Throws <see cref="EndOfStreamException"/> only when the stream ends cleanly between
+    /// values; a stream that ends anywhere else (inside a message, or after type
+    /// definitions with no value) throws <see cref="GobDecodeException"/>.
+    /// </summary>
     public object? Decode()
     {
         lock (_lock)
         {
-            object? result = null;
-            bool hasResult = false;
-
-            while (true)
+            // Like encoding/gob, drop whatever the previous value left in its last message.
+            _buf.Clear();
+            _depth = 0;
+            _allocBudget = 0;
+            if (_typesInProgress.Count > 0)
             {
-                var msg = ReadNextMessage();
-                if (msg.TypeId < 0)
-                {
-                    int id = -(int)msg.TypeId;
-                    using var ms = new MemoryStream(msg.Payload);
-                    _typeRegistry[id] = WireTypeDecoder.Decode(new GobReader(ms));
-                    continue;
-                }
-
-                if (!hasResult)
-                {
-                    result = DecodeValue(msg.TypeId, msg.Payload);
-                    hasResult = true;
-                    if (_pendingInterfaces.Count == 0)
-                        return result;
-                }
-                else
-                {
-                    // Deferred interface value: inner byte-count wrapper + concrete value.
-                    using var ms = new MemoryStream(msg.Payload);
-                    var rdr = new GobReader(ms);
-                    ulong byteCount = rdr.ReadUInt();
-                    byte[] body = rdr.ReadRaw((int)byteCount);
-                    using var bodyMs = new MemoryStream(body);
-                    _pendingInterfaces.Dequeue().Value = DecodeFieldValue((int)msg.TypeId, new GobReader(bodyMs));
-
-                    if (_pendingInterfaces.Count == 0)
-                        return SubstituteDeferreds(result);
-                }
+                _schemas.Clear();
+                _typesInProgress.Clear();
             }
+            int typeId = DecodeTypeSequence(isInterface: false);
+            return DecodeValue(typeId);
         }
     }
 
@@ -134,74 +153,156 @@ public sealed class GobDecoder
         }
     }
 
-    // ── Internal helpers ──────────────────────────────────────────────────────
+    // ── Messages and type definitions ─────────────────────────────────────────
 
-    private (long TypeId, byte[] Payload) ReadNextMessage()
+    /// <summary>
+    /// Loads the next message into the buffer. Returns false at a clean end of stream,
+    /// before the message's length prefix.
+    /// </summary>
+    private bool ReceiveMessage()
     {
-        ulong byteCount = _reader.ReadUInt();
-        byte[] payload = _reader.ReadRaw((int)byteCount);
-        using var ms = new MemoryStream(payload);
-        var msgReader = new GobReader(ms);
-        long typeId = msgReader.ReadInt();
-        byte[] body = ms.ToArray()[(int)ms.Position..];
-        return (typeId, body);
+        if (!_reader.TryReadUInt(out ulong length)) return false;
+        if (length >= MaxMessageLength)
+            throw new GobDecodeException($"Gob message length {length} exceeds the {MaxMessageLength}-byte limit.");
+        _buf.Load(_reader.ReadMessageBody((int)length));
+        _allocBudget += (long)length;
+        return true;
     }
 
-    private object? DecodeValue(long typeId, byte[] payload)
+    /// <summary>
+    /// Reads type definitions until a non-negative type ID announces a value, and
+    /// returns that ID, as encoding/gob's decodeTypeSequence does. When the buffer runs
+    /// out the sequence continues in the next message. That is how a top-level value
+    /// arrives, and how an interface value continues when its concrete type is new: at
+    /// the top level, the encoder ends the current message after the first definition,
+    /// sends any further ones as messages of their own, and resumes the value in a
+    /// later message. Inside another interface's value, each definition is instead
+    /// followed by the length prefix of the next delimited chunk, which is skipped.
+    /// </summary>
+    private int DecodeTypeSequence(bool isInterface)
     {
-        using var ms = new MemoryStream(payload);
-        var reader = new GobReader(ms);
+        bool firstMessage = true;
+        while (true)
+        {
+            if (_buf.IsEmpty && !ReceiveMessage())
+            {
+                // Only a stream that ends before a value's first message ends cleanly.
+                if (firstMessage && !isInterface)
+                    throw new EndOfStreamException("End of gob stream.");
+                throw new GobDecodeException(isInterface
+                    ? "Unexpected end of gob stream: an interface value is missing its concrete value."
+                    : "Unexpected end of gob stream: type definitions are not followed by a value.");
+            }
 
-        // Bootstrap scalar types use singleton-wrapper: 0x00 + encoded value
-        if (typeId == BootstrapTypeIds.Int)    { reader.ReadUInt(); return reader.ReadInt(); }
-        if (typeId == BootstrapTypeIds.UInt)   { reader.ReadUInt(); return reader.ReadUInt(); }
-        if (typeId == BootstrapTypeIds.Bool)   { reader.ReadUInt(); return reader.ReadBool(); }
-        if (typeId == BootstrapTypeIds.Float)  { reader.ReadUInt(); return reader.ReadFloat(); }
-        if (typeId == BootstrapTypeIds.Complex){ reader.ReadUInt(); return reader.ReadComplex(); }
-        if (typeId == BootstrapTypeIds.String) { reader.ReadUInt(); return reader.ReadString(); }
-        if (typeId == BootstrapTypeIds.Bytes)  { reader.ReadUInt(); return reader.ReadBytes(); }
+            int id = _buf.ReadTypeId();
+            if (id >= 0) return id;
 
-        if (!_typeRegistry.TryGetValue((int)typeId, out var wireType) || wireType == null)
+            ReceiveType(-id);
+            if (!_buf.IsEmpty)
+            {
+                // A definition in a message of its own must fill it; only inside an
+                // interface value does a delimited chunk follow.
+                if (!isInterface)
+                    throw new GobDecodeException($"Extra data in message after the definition of type ID {-id}.");
+                _buf.ReadUInt();
+            }
+            firstMessage = false;
+        }
+    }
+
+    private void ReceiveType(int id)
+    {
+        if (id < FirstUserTypeId || _typeRegistry.ContainsKey(id))
+            throw new GobDecodeException($"Duplicate type received: type ID {id} is already defined or reserved.");
+        _typeRegistry[id] = WireTypeDecoder.Decode(_buf);
+    }
+
+    // ── Values ────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Decodes a value of the given type from the buffer: a top-level value, or the
+    /// concrete value of an interface. A struct's fields start at once; every other
+    /// type is wrapped as a singleton, a zero delta and then the value.
+    /// </summary>
+    private object? DecodeValue(int typeId)
+    {
+        WireType? wt = null;
+        bool known = typeId is >= 1 and <= BootstrapTypeIds.Interface
+            || (_typeRegistry.TryGetValue(typeId, out wt) && wt != null);
+        if (!known)
             throw new GobDecodeException($"Unknown type ID {typeId}.");
 
-        if (wireType.StructT != null)
-            return DecodeStructValue(wireType.StructT, reader);
+        if (wt?.StructT is { } st)
+            return DecodeStruct(typeId, st);
 
-        if (wireType.SliceT != null)
-            return DecodeSliceValue(wireType.SliceT, reader);
-
-        if (wireType.ArrayT != null)
-            return DecodeArrayValue(wireType.ArrayT, reader);
-
-        if (wireType.MapT != null)
-            return DecodeMapValue(wireType.MapT, reader);
-
-        if (wireType.GobEncoderT != null)
-        {
-            reader.ReadUInt(); // consume 0x00 singleton wrapper
-            return DecodeMarshalerValue(wireType.GobEncoderT, reader);
-        }
-
-        if (wireType.BinaryMarshalerT != null)
-        {
-            reader.ReadUInt();
-            return DecodeMarshalerValue(wireType.BinaryMarshalerT, reader);
-        }
-
-        if (wireType.TextMarshalerT != null)
-        {
-            reader.ReadUInt();
-            return DecodeMarshalerValue(wireType.TextMarshalerT, reader);
-        }
-
-        throw new GobDecodeException($"Type ID {typeId} has an unrecognized wire type.");
+        ulong delta = _buf.ReadUInt();
+        if (delta != 0)
+            throw new GobDecodeException(
+                $"Corrupted data: non-zero delta {delta} for a singleton value of type ID {typeId}.");
+        return DecodeFieldValue(typeId);
     }
 
-    private object DecodeStructValue(StructWireType wt, GobReader reader)
+    private object? DecodeFieldValue(int typeId)
     {
-        var schema = ReconstructSchema(wt);
+        switch (typeId)
+        {
+            case BootstrapTypeIds.Int: return _buf.ReadInt();
+            case BootstrapTypeIds.UInt: return _buf.ReadUInt();
+            case BootstrapTypeIds.Bool: return _buf.ReadBool();
+            case BootstrapTypeIds.Float: return _buf.ReadFloat();
+            case BootstrapTypeIds.Complex: return _buf.ReadComplex();
+            case BootstrapTypeIds.String: return _buf.ReadString();
+            case BootstrapTypeIds.Bytes: return _buf.ReadBytes();
+            case BootstrapTypeIds.Interface:
+                EnterNesting();
+                var iface = DecodeInterface();
+                _depth--;
+                return iface;
+        }
+
+        if (!_typeRegistry.TryGetValue(typeId, out var wt) || wt == null)
+            throw new GobDecodeException($"Unknown field type ID {typeId}.");
+
+        if (wt.GobEncoderT != null) return DecodeMarshalerValue(wt.GobEncoderT);
+        if (wt.BinaryMarshalerT != null) return DecodeMarshalerValue(wt.BinaryMarshalerT);
+        if (wt.TextMarshalerT != null) return DecodeMarshalerValue(wt.TextMarshalerT);
+
+        EnterNesting();
+        object value;
+        if (wt.StructT != null)
+            // Nested struct: raw delta bytes, no byte-count prefix.
+            value = DecodeStruct(typeId, wt.StructT);
+        else if (wt.SliceT != null)
+            value = DecodeSlice(wt.SliceT);
+        else if (wt.ArrayT != null)
+            value = DecodeArray(wt.ArrayT);
+        else if (wt.MapT != null)
+            value = DecodeMap(wt.MapT);
+        else
+            throw new GobDecodeException($"Field type ID {typeId} has an unrecognized wire type.");
+        _depth--;
+        return value;
+    }
+
+    // An exception abandons the whole value and Decode resets the depth, so the
+    // matching decrements need no finally blocks.
+    private void EnterNesting()
+    {
+        if (++_depth > MaxDepth)
+            throw new GobDecodeException($"Gob value is nested more than {MaxDepth} levels deep.");
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            throw new GobDecodeException($"Gob value is nested too deeply for the thread's stack ({_depth} levels).");
+    }
+
+    private object DecodeStruct(int typeId, StructWireType wt)
+    {
+        var schema = SchemaFor(typeId, wt);
         var fields = PrePopulateFields(schema);
-        DecodeStructPayload(wt, reader, fields);
+
+        // Like encoding/gob, a struct ends at a zero delta or at the end of the message.
+        int fieldIndex = -1;
+        while (WireTypeDecoder.NextField(_buf, ref fieldIndex, wt.Fields.Count, wt.Common.Name))
+            fields[fieldIndex] = DecodeFieldValue(wt.Fields[fieldIndex].Id);
 
         string typeName = wt.Common.Name;
         if (_typeMap.TryGetValue(typeName, out var csType))
@@ -211,219 +312,160 @@ public sealed class GobDecoder
             fields.Select((v, i) => new KeyValuePair<string, object?>(schema.Fields[i].Name, v)));
     }
 
-    private void DecodeStructPayload(StructWireType wt, GobReader reader, object?[] fields)
+    /// <summary>
+    /// Decodes an interface value: the concrete type's name (empty for nil), any type
+    /// definitions the stream has not sent yet, the concrete type ID, a byte count, and
+    /// the concrete value. The byte count is advisory: when the value holds a nested
+    /// interface whose type is new, the inline definitions split the value into several
+    /// delimited chunks and the count covers only the first. So, as encoding/gob does,
+    /// the value is decoded in place on the shared buffer, and the count is ignored.
+    /// </summary>
+    private object? DecodeInterface()
     {
-        int prevIndex = -1;
-        while (true)
-        {
-            ulong delta;
-            try { delta = reader.ReadUInt(); }
-            catch (EndOfStreamException) { break; } // body exhausted by interface field encoding
-            if (delta == 0) break;
+        ulong nameLength = _buf.ReadUInt();
+        if (nameLength == 0) return null; // nil interface
+        if (nameLength > MaxInterfaceNameLength)
+            throw new GobDecodeException(
+                $"Interface type name length {nameLength} exceeds the {MaxInterfaceNameLength}-byte limit.");
+        // The concrete value's wire type says everything the decoder needs; the
+        // registered name is not used.
+        _buf.Skip(nameLength, "Interface type name");
 
-            int fieldIndex = prevIndex + (int)delta;
-            prevIndex = fieldIndex;
-
-            if (fieldIndex >= wt.Fields.Count)
-                throw new GobDecodeException($"Field index {fieldIndex} out of range for {wt.Common.Name}.");
-
-            var fieldDef = wt.Fields[fieldIndex];
-            fields[fieldIndex] = DecodeFieldValue(fieldDef.Id, reader);
-        }
+        int concreteId = DecodeTypeSequence(isInterface: true);
+        _buf.ReadUInt();
+        return DecodeValue(concreteId);
     }
 
-    private object? DecodeFieldValue(int typeId, GobReader reader)
+    private List<object?> DecodeSlice(SliceWireType wt)
     {
-        if (typeId == BootstrapTypeIds.Int)     return reader.ReadInt();
-        if (typeId == BootstrapTypeIds.UInt)    return reader.ReadUInt();
-        if (typeId == BootstrapTypeIds.Bool)    return reader.ReadBool();
-        if (typeId == BootstrapTypeIds.Float)   return reader.ReadFloat();
-        if (typeId == BootstrapTypeIds.Complex) return reader.ReadComplex();
-        if (typeId == BootstrapTypeIds.String)  return reader.ReadString();
-        if (typeId == BootstrapTypeIds.Bytes)   return reader.ReadBytes();
-        if (typeId == BootstrapTypeIds.Interface) return DecodeInterfaceValue(reader);
-
-        if (!_typeRegistry.TryGetValue(typeId, out var wt) || wt == null)
-            throw new GobDecodeException($"Unknown field type ID {typeId}.");
-
-        if (wt.StructT != null)
-        {
-            // Nested struct: raw delta bytes, no byte-count prefix.
-            var innerFields = PrePopulateFields(ReconstructSchema(wt.StructT));
-            DecodeStructPayload(wt.StructT, reader, innerFields);
-            var schema = ReconstructSchema(wt.StructT);
-            if (_typeMap.TryGetValue(wt.StructT.Common.Name, out var csType))
-                return PopulatePoco(csType, schema, innerFields);
-            return new GobObject(wt.StructT.Common.Name, schema,
-                innerFields.Select((v, i) => new KeyValuePair<string, object?>(schema.Fields[i].Name, v)));
-        }
-
-        if (wt.SliceT != null) return DecodeSliceElements(wt.SliceT.Elem, reader);
-        if (wt.ArrayT != null) return DecodeArrayElements(wt.ArrayT.Elem, reader);
-        if (wt.MapT != null)   return DecodeMapElements(wt.MapT, reader);
-
-        if (wt.GobEncoderT != null)    return DecodeMarshalerValue(wt.GobEncoderT, reader);
-        if (wt.BinaryMarshalerT != null) return DecodeMarshalerValue(wt.BinaryMarshalerT, reader);
-        if (wt.TextMarshalerT != null) return DecodeMarshalerValue(wt.TextMarshalerT, reader);
-
-        throw new GobDecodeException($"Field type ID {typeId} has an unrecognized wire type.");
+        ulong count = _buf.ReadUInt();
+        return DecodeElements(wt.Elem, count, "Slice");
     }
 
-    private object? DecodeInterfaceValue(GobReader reader)
+    private object?[] DecodeArray(ArrayWireType wt)
     {
-        string typeName = reader.ReadString();
-        if (typeName.Length == 0) return null;
-
-        // Read inline type defs (negative type IDs) until a positive concrete type ID or body EOS.
-        // Go uses two patterns:
-        //   Inline:   [...inline defs...] positive-typeId uint-byteCount value-bytes  (all in body)
-        //   Deferred: [...inline defs...] <EOS>  then a separate top-level message carries the value
-        while (true)
-        {
-            long raw;
-            try { raw = reader.ReadInt(); }
-            catch (EndOfStreamException)
-            {
-                // Deferred pattern: concrete value arrives as a subsequent top-level message.
-                var deferred = new DeferredInterface();
-                _pendingInterfaces.Enqueue(deferred);
-                return deferred;
-            }
-
-            if (raw < 0)
-            {
-                int defId = (int)-raw;
-                _typeRegistry[defId] = WireTypeDecoder.Decode(reader);
-            }
-            else
-            {
-                // Inline pattern: byte-count wrapper + concrete value bytes follow in body.
-                ulong byteCount = reader.ReadUInt();
-                byte[] body = reader.ReadRaw((int)byteCount);
-                using var ms = new MemoryStream(body);
-                return DecodeFieldValue((int)raw, new GobReader(ms));
-            }
-        }
+        ulong count = _buf.ReadUInt();
+        if (count != (ulong)wt.Len)
+            throw new GobDecodeException($"Array length {count} does not match its type's length {wt.Len}.");
+        return DecodeElements(wt.Elem, count, "Array").ToArray();
     }
 
-    private object DecodeSliceValue(SliceWireType wt, GobReader reader)
+    private List<object?> DecodeElements(int elemTypeId, ulong count, string kind)
     {
-        // Top-level slice: singleton wrapper 0x00 precedes element count.
-        reader.ReadUInt(); // consume the 0x00 singleton wrapper
-        return DecodeSliceElements(wt.Elem, reader);
-    }
-
-    private object DecodeSliceElements(int elemTypeId, GobReader reader)
-    {
-        ulong count = reader.ReadUInt();
-        var list = new List<object?>();
+        CheckCount(count, kind);
+        var list = new List<object?>(Preallocation(count));
         for (ulong i = 0; i < count; i++)
-            list.Add(DecodeFieldValue(elemTypeId, reader));
+        {
+            // Every element takes at least one byte. The elements need not all be in this
+            // message, though: an interface element whose type is new continues in the
+            // next one, so the count cannot be checked against the bytes left up front.
+            if (_buf.IsEmpty)
+                throw new GobDecodeException($"{kind} length {count} exceeds the input ({i} elements present).");
+            list.Add(DecodeFieldValue(elemTypeId));
+        }
         return list;
     }
 
-    private object DecodeArrayValue(ArrayWireType wt, GobReader reader)
+    private Dictionary<object, object?> DecodeMap(MapWireType wt)
     {
-        reader.ReadUInt(); // singleton wrapper
-        return DecodeArrayElements(wt.Elem, reader);
-    }
-
-    private object DecodeArrayElements(int elemTypeId, GobReader reader)
-    {
-        ulong count = reader.ReadUInt();
-        var arr = new object?[count];
-        for (ulong i = 0; i < count; i++)
-            arr[i] = DecodeFieldValue(elemTypeId, reader);
-        return arr;
-    }
-
-    private object DecodeMapValue(MapWireType wt, GobReader reader)
-    {
-        reader.ReadUInt(); // singleton wrapper
-        return DecodeMapElements(wt, reader);
-    }
-
-    private object DecodeMapElements(MapWireType wt, GobReader reader)
-    {
-        ulong count = reader.ReadUInt();
-        var dict = new Dictionary<object, object?>();
+        ulong count = _buf.ReadUInt();
+        CheckCount(count, "Map");
+        var dict = new Dictionary<object, object?>(Preallocation(count));
         for (ulong i = 0; i < count; i++)
         {
-            var key = DecodeFieldValue(wt.Key, reader)!;
-            var val = DecodeFieldValue(wt.Elem, reader);
-            dict[key] = val;
+            if (_buf.IsEmpty)
+                throw new GobDecodeException($"Map length {count} exceeds the input ({i} entries present).");
+            var key = DecodeFieldValue(wt.Key)
+                ?? throw new GobDecodeException(
+                    "Map has a nil interface key, which Dictionary<object, object?> cannot hold.");
+            dict[key] = DecodeFieldValue(wt.Elem);
         }
         return dict;
     }
 
-    private object DecodeMarshalerValue(MarshalerWireType wt, GobReader reader)
+    private static void CheckCount(ulong count, string kind)
     {
-        byte[] data = reader.ReadBytes();
-        string typeName = wt.Common.Name;
-
-        if (_codecDecoders.TryGetValue(typeName, out var decode))
-            return decode(data);
-
-        return new GobEncoded(typeName, data);
+        if (count > (ulong)Array.MaxLength)
+            throw new GobDecodeException($"{kind} length {count} is too large.");
     }
 
-    // ── Deferred interface resolution ────────────────────────────────────────
-
-    private static object? SubstituteDeferreds(object? value)
+    private int Preallocation(ulong count)
     {
-        if (value is DeferredInterface d) return d.Value;
-        if (value is GobObject obj)
+        ulong budget = (ulong)Math.Max(_allocBudget, 0);
+        int n = (int)Math.Min(Math.Min(count, MaxPreallocation), budget);
+        _allocBudget -= n;
+        return n;
+    }
+
+    private object DecodeMarshalerValue(MarshalerWireType wt)
+    {
+        byte[] data = _buf.ReadBytes();
+        string typeName = wt.Common.Name;
+
+        if (!_codecDecoders.TryGetValue(typeName, out var decode))
+            return new GobEncoded(typeName, data);
+
+        try
         {
-            var newFields = new List<KeyValuePair<string, object?>>(obj.Count);
-            bool changed = false;
-            foreach (var kv in obj)
-            {
-                var newVal = SubstituteDeferreds(kv.Value);
-                newFields.Add(new KeyValuePair<string, object?>(kv.Key, newVal));
-                if (!ReferenceEquals(newVal, kv.Value)) changed = true;
-            }
-            return changed ? new GobObject(obj.GobType, obj.Schema, newFields) : (object)obj;
+            return decode(data);
         }
-        if (value is List<object?> list)
+        catch (Exception ex) when (ex is not GobException and not OutOfMemoryException)
         {
-            for (int i = 0; i < list.Count; i++)
-                list[i] = SubstituteDeferreds(list[i]);
+            // The bytes come off the wire: a codec rejecting them is a decode error,
+            // whatever exception the codec chose to throw.
+            throw new GobDecodeException(
+                $"Codec for '{typeName}' could not decode {data.Length} bytes: {ex.Message}", ex);
         }
-        else if (value is object?[] arr)
-        {
-            for (int i = 0; i < arr.Length; i++)
-                arr[i] = SubstituteDeferreds(arr[i]);
-        }
-        else if (value is Dictionary<object, object?> dict)
-        {
-            foreach (var key in dict.Keys.ToList())
-                dict[key] = SubstituteDeferreds(dict[key]);
-        }
-        return value;
     }
 
     // ── Schema reconstruction ─────────────────────────────────────────────────
 
-    private GobSchema ReconstructSchema(StructWireType wt)
+    /// <summary>
+    /// Returns the schema of a struct type, building it once per type. A struct's schema
+    /// is registered before its fields are resolved, so a self-referential type (Go's
+    /// <c>type Node struct { Next *Node }</c> names its own type ID) gets a schema that
+    /// refers to itself instead of recursing forever.
+    /// </summary>
+    private GobSchema SchemaFor(int typeId, StructWireType wt)
     {
-        var fields = wt.Fields.Select(f =>
-            (f.Name, ReconstructFieldType(f.Id))).ToArray();
-        return new GobSchema(wt.Common.Name, fields);
+        if (_schemas.TryGetValue(typeId, out var cached)) return cached;
+
+        var fields = new List<(string, GobFieldType)>(wt.Fields.Count);
+        var schema = new GobSchema(wt.Common.Name, fields);
+        _schemas[typeId] = schema;
+        _typesInProgress.Add(typeId);
+        EnterNesting();
+        foreach (var f in wt.Fields)
+            fields.Add((f.Name, FieldTypeFor(f.Id)));
+        _depth--;
+        _typesInProgress.Remove(typeId);
+        return schema;
     }
 
-    private GobFieldType ReconstructFieldType(int typeId)
+    private GobFieldType FieldTypeFor(int typeId)
     {
-        if (GobFieldType.IsBootstrap(typeId))
+        if (typeId is >= 1 and <= BootstrapTypeIds.Interface)
             return GobFieldType.FromBootstrapId(typeId);
 
         if (!_typeRegistry.TryGetValue(typeId, out var wt) || wt == null)
             return GobFieldType.Interface; // fallback
 
-        if (wt.StructT != null) return GobFieldType.StructOf(ReconstructSchema(wt.StructT));
-        if (wt.SliceT != null)  return GobFieldType.SliceOf(ReconstructFieldType(wt.SliceT.Elem));
-        if (wt.ArrayT != null)  return GobFieldType.ArrayOf(ReconstructFieldType(wt.ArrayT.Elem), wt.ArrayT.Len);
-        if (wt.MapT != null)    return GobFieldType.MapOf(ReconstructFieldType(wt.MapT.Key), ReconstructFieldType(wt.MapT.Elem));
-        return GobFieldType.Bytes; // marshaler types
+        if (wt.StructT != null) return GobFieldType.StructOf(SchemaFor(typeId, wt.StructT));
+        if (wt.SliceT == null && wt.ArrayT == null && wt.MapT == null)
+            return GobFieldType.Bytes; // marshaler types
+
+        // A slice, array or map type that contains itself (type S []S) cannot be
+        // described by an immutable field type, so its inner occurrence is typed as
+        // an interface.
+        if (!_typesInProgress.Add(typeId)) return GobFieldType.Interface;
+        EnterNesting();
+        GobFieldType ft;
+        if (wt.SliceT != null) ft = GobFieldType.SliceOf(FieldTypeFor(wt.SliceT.Elem));
+        else if (wt.ArrayT != null) ft = GobFieldType.ArrayOf(FieldTypeFor(wt.ArrayT.Elem), wt.ArrayT.Len);
+        else ft = GobFieldType.MapOf(FieldTypeFor(wt.MapT!.Key), FieldTypeFor(wt.MapT.Elem));
+        _depth--;
+        _typesInProgress.Remove(typeId);
+        return ft;
     }
 
     // ── POCO population ────────────────────────────────────────────────────────

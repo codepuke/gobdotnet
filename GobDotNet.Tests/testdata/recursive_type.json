@@ -1,0 +1,14 @@
+{
+  "gob_type": "Node",
+  "type": "struct",
+  "value": {
+    "Next": {
+      "Next": {
+        "Next": null,
+        "Val": 3
+      },
+      "Val": 2
+    },
+    "Val": 1
+  }
+}

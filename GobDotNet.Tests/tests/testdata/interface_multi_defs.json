@@ -1,0 +1,38 @@
+[
+  {
+    "gob_type": "Box",
+    "type": "struct",
+    "value": {
+      "Value": {
+        "Name": "p",
+        "Pts": [
+          {
+            "X": 1,
+            "Y": 2
+          },
+          {
+            "X": 3,
+            "Y": 4
+          }
+        ],
+        "gob_type": "Path"
+      }
+    }
+  },
+  {
+    "gob_type": "Box",
+    "type": "struct",
+    "value": {
+      "Value": {
+        "Name": "q",
+        "Pts": [
+          {
+            "X": 5,
+            "Y": 6
+          }
+        ],
+        "gob_type": "Path"
+      }
+    }
+  }
+]

@@ -333,6 +333,141 @@ public class DecoderTests
         Assert.Equal(json.GetProperty("Value").GetProperty("Y").GetInt64(), innerValue["Y"]);
     }
 
+    // ── Nested interfaces ─────────────────────────────────────────────────────
+    //
+    // When an interface's concrete type is new to the stream, Go sends its definition
+    // mid-value: at the top level it ends the message and the value continues in a
+    // later one; inside another interface's value it goes inline, followed by the
+    // length of the next chunk. Each fixture repeats its shape so the second value
+    // exercises the case where every type is known and nothing is inline.
+
+    [Theory]
+    [InlineData("interface_nested")]
+    [InlineData("interface_nested_3level")]
+    [InlineData("interface_nested_collections")]
+    [InlineData("interface_scalar")]
+    [InlineData("interface_multi_defs")]
+    public void Decode_InterfaceStream_MatchesGo(string name)
+    {
+        var decoder = new GobDecoder(new MemoryStream(LoadGob(name)));
+        var expected = LoadJson(name).EnumerateArray().ToList();
+
+        foreach (var item in expected)
+        {
+            var value = Assert.IsType<GobObject>(decoder.Decode());
+            Assert.Equal(item.GetProperty("gob_type").GetString(), value.GobType);
+            AssertMatchesJson(item.GetProperty("value"), value);
+        }
+        Assert.Throws<EndOfStreamException>(() => decoder.Decode());
+    }
+
+    [Fact]
+    public void Decode_InterfaceNested_KeepsFieldsAfterTheInterface()
+    {
+        // The repro that failed with "Field index 9 out of range for Outer": the
+        // definition of Leaf sits inline in Inner's value, inside Outer's interface.
+        var decoder = new GobDecoder(new MemoryStream(LoadGob("interface_nested")));
+
+        var first = decoder.Decode<GobObject>();
+        var inner = Assert.IsType<GobObject>(first["I"]);
+        var leaf = Assert.IsType<GobObject>(inner["J"]);
+        Assert.Equal(1L, leaf["X"]);
+        Assert.Equal("a", first["Tail"]);
+
+        Assert.Equal("b", decoder.Decode<GobObject>()["Tail"]);
+
+        var third = decoder.Decode<GobObject>();
+        Assert.Null(third["I"]);
+        Assert.Equal("c", third["Tail"]);
+    }
+
+    [Fact]
+    public void Decode_InterfaceScalar_ReadsTheSingletonWrapper()
+    {
+        // A non-struct concrete value travels as a singleton (delta 0, then the value).
+        var decoder = new GobDecoder(new MemoryStream(LoadGob("interface_scalar")));
+        Assert.Equal(42L, decoder.Decode<GobObject>()["Value"]);
+        Assert.Equal("hi", decoder.Decode<GobObject>()["Value"]);
+        Assert.Equal(new List<object?> { 1L, 2L }, decoder.Decode<GobObject>()["Value"]);
+    }
+
+    [Fact]
+    public void Decode_InterfaceSlice_ElementsSpanMessages()
+    {
+        var result = Gob.Decode(LoadGob("interface_slice"));
+        AssertMatchesJson(LoadJson("interface_slice").GetProperty("value"), result);
+    }
+
+    [Fact]
+    public void Decode_TopLevelInterface()
+    {
+        // Go's Encode(&v) for v of type any sends type ID 8 with a singleton wrapper.
+        var result = Gob.Decode(LoadGob("interface_toplevel"));
+        AssertMatchesJson(LoadJson("interface_toplevel").GetProperty("value"), result);
+    }
+
+    [Fact]
+    public void Decode_RecursiveType()
+    {
+        // Node's field Next names Node's own type ID; reconstructing the schema used
+        // to recurse until the process died of a stack overflow.
+        var result = Gob.Decode<GobObject>(LoadGob("recursive_type"));
+        AssertMatchesJson(LoadJson("recursive_type").GetProperty("value"), result);
+
+        var next = Assert.IsType<GobObject>(result["Next"]);
+        var (_, nextType) = result.Schema.Fields[1];
+        Assert.Same(result.Schema, Assert.IsType<StructType>(nextType).Schema);
+        Assert.Same(result.Schema, next.Schema);
+    }
+
+    /// <summary>
+    /// Compares a decoded value with a sidecar's JSON. An object with "gob_type" is a
+    /// struct of that type; other objects are structs or maps keyed by field name or
+    /// stringified key.
+    /// </summary>
+    private static void AssertMatchesJson(JsonElement expected, object? actual)
+    {
+        switch (expected.ValueKind)
+        {
+            case JsonValueKind.Null:
+                Assert.Null(actual);
+                break;
+            case JsonValueKind.String:
+                Assert.Equal(expected.GetString(), actual);
+                break;
+            case JsonValueKind.Number:
+                Assert.Equal(expected.GetInt64(), Assert.IsType<long>(actual));
+                break;
+            case JsonValueKind.Array:
+                var items = actual switch
+                {
+                    List<object?> list => list,
+                    object?[] arr => arr.ToList(),
+                    _ => throw new Xunit.Sdk.XunitException($"Expected a list, got {actual?.GetType().Name ?? "null"}."),
+                };
+                Assert.Equal(expected.GetArrayLength(), items.Count);
+                foreach (var (e, a) in expected.EnumerateArray().Zip(items))
+                    AssertMatchesJson(e, a);
+                break;
+            case JsonValueKind.Object when actual is GobObject obj:
+                var props = expected.EnumerateObject().Where(p => p.Name != "gob_type").ToList();
+                if (expected.TryGetProperty("gob_type", out var gobType))
+                    Assert.Equal(gobType.GetString(), obj.GobType);
+                Assert.Equal(props.Count, obj.Count);
+                foreach (var p in props)
+                    AssertMatchesJson(p.Value, obj[p.Name]);
+                break;
+            case JsonValueKind.Object when actual is Dictionary<object, object?> dict:
+                Assert.Equal(expected.EnumerateObject().Count(), dict.Count);
+                foreach (var p in expected.EnumerateObject())
+                    AssertMatchesJson(p.Value, dict.Single(kv => kv.Key.ToString() == p.Name).Value);
+                break;
+            default:
+                throw new Xunit.Sdk.XunitException(
+                    $"Cannot compare JSON {expected.ValueKind} with {actual?.GetType().Name ?? "null"}.");
+        }
+    }
+
     // ── Multi-message stream ──────────────────────────────────────────────────
 
     [Fact]

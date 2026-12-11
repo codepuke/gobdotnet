@@ -361,6 +361,90 @@ public class CodecTests
         Assert.Throws<EndOfStreamException>(() => reader.ReadString());
     }
 
+    // ── GobBuffer: the decoder's cursor over one message ──────────────────────
+    //
+    // Running out inside a message is corrupt data, not the end of the stream, so
+    // GobBuffer throws GobDecodeException where GobReader throws EndOfStreamException.
+
+    [Fact]
+    public void Buffer_ReadsWhatGobWriterWrites()
+    {
+        var ms = new MemoryStream();
+        var w = new GobWriter(ms);
+        w.WriteInt(-42L);
+        w.WriteUInt(ulong.MaxValue);
+        w.WriteString("gob");
+        w.WriteBytes([1, 2, 3]);
+        w.WriteFloat(3.14);
+        w.WriteComplex(new Complex(1, -2));
+        w.WriteBool(true);
+
+        var b = new GobBuffer(ms.ToArray());
+        Assert.Equal(-42L, b.ReadInt());
+        Assert.Equal(ulong.MaxValue, b.ReadUInt());
+        Assert.Equal("gob", b.ReadString());
+        Assert.Equal(new byte[] { 1, 2, 3 }, b.ReadBytes());
+        Assert.Equal(3.14, b.ReadFloat());
+        Assert.Equal(new Complex(1, -2), b.ReadComplex());
+        Assert.True(b.ReadBool());
+        Assert.True(b.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData(new byte[0])]          // nothing left
+    [InlineData(new byte[] { 0xFE, 0x01 })]  // 2-byte uint with one byte present
+    [InlineData(new byte[] { 0x80 })]  // length byte claims 128 bytes
+    public void Buffer_ReadUInt_Overrun_ThrowsDecodeError(byte[] data)
+    {
+        var b = new GobBuffer(data);
+        Assert.Throws<GobDecodeException>(() => b.ReadUInt());
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x05, (byte)'a' })]
+    [InlineData(new byte[] { 0xFB, 0x01, 0x00, 0x00, 0x00, 0x03, (byte)'a', (byte)'b', (byte)'c' })] // 2^32 + 3
+    public void Buffer_ReadString_LengthBeyondMessage_ThrowsDecodeError(byte[] data)
+    {
+        Assert.Throws<GobDecodeException>(() => new GobBuffer(data).ReadString());
+        Assert.Throws<GobDecodeException>(() => new GobBuffer(data).ReadBytes());
+    }
+
+    [Theory]
+    [InlineData(int.MaxValue, true)]
+    [InlineData(-int.MaxValue, true)]
+    [InlineData(int.MinValue, false)]           // its negation overflows
+    [InlineData((long)int.MaxValue + 1, false)]
+    [InlineData((1L << 32) + 65, false)]        // would truncate to 65
+    [InlineData(long.MinValue, false)]
+    public void Buffer_ReadTypeId_AcceptsOnlyInt32(long id, bool valid)
+    {
+        var ms = new MemoryStream();
+        new GobWriter(ms).WriteInt(id);
+        var b = new GobBuffer(ms.ToArray());
+        if (valid)
+            Assert.Equal(id, b.ReadTypeId());
+        else
+            Assert.Throws<GobDecodeException>(() => b.ReadTypeId());
+    }
+
+    [Fact]
+    public void Reader_TryReadUInt_DistinguishesCleanEndFromTruncation()
+    {
+        Assert.False(new GobReader(new MemoryStream([])).TryReadUInt(out _));
+        Assert.True(new GobReader(new MemoryStream([0x7F])).TryReadUInt(out ulong v));
+        Assert.Equal(127UL, v);
+        Assert.Throws<GobDecodeException>(() => new GobReader(new MemoryStream([0xFE, 0x01])).TryReadUInt(out _));
+    }
+
+    [Fact]
+    public void Reader_ReadMessageBody_ReadsLargeBodiesInChunks()
+    {
+        var data = new byte[3 * GobReader.MessageChunkSize + 5];
+        new Random(1).NextBytes(data);
+        Assert.Equal(data, new GobReader(new MemoryStream(data)).ReadMessageBody(data.Length));
+        Assert.Throws<GobDecodeException>(() => new GobReader(new MemoryStream(data)).ReadMessageBody(data.Length + 1));
+    }
+
     // ── Multiple values in sequence ───────────────────────────────────────────
 
     [Fact]

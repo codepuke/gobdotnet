@@ -54,6 +54,51 @@ type HasUUID struct {
 	ID uuid.UUID
 }
 
+// --- Types for the nested-interface fixtures ---
+//
+// When an interface value's concrete type is new to the stream, gob sends the
+// type definition mid-value. At the top level the definition ends the current
+// message and the value continues in a later one; inside another interface's
+// value the definition goes inline, followed by the length of the next chunk.
+
+// Leaf is the innermost concrete type of the nested-interface fixtures.
+type Leaf struct{ X int }
+
+// Inner holds an interface, so an Inner inside an interface nests two levels.
+type Inner struct{ J any }
+
+// Mid adds a third level of interface nesting.
+type Mid struct{ K any }
+
+// Outer has an interface field followed by a plain field, which must survive
+// the message split the interface causes.
+type Outer struct {
+	I    any
+	Tail string
+}
+
+// Bag holds a slice and a map of interfaces; it travels inside an interface.
+type Bag struct {
+	Items []any
+	Index map[string]any
+}
+
+// Vec and Path need several new definitions when first sent in an interface:
+// Path itself, []Vec and Vec.
+type Vec struct{ X, Y int }
+
+// Path is a concrete type with a slice-of-struct field.
+type Path struct {
+	Name string
+	Pts  []Vec
+}
+
+// Node is self-referential: its wire definition names its own type ID.
+type Node struct {
+	Val  int
+	Next *Node
+}
+
 // M is a convenience alias for building JSON sidecar maps.
 type M = map[string]interface{}
 
@@ -329,6 +374,133 @@ func main() {
 				"value":    M{"X": 3, "Y": 4},
 				"fields":   M{"X": "int", "Y": "int"},
 			},
+		})
+
+	// --- Nested interfaces ---
+	// Registered here, after every earlier fixture, so their type IDs are
+	// unchanged. Each stream repeats a shape so the second value exercises the
+	// case where every type is already known and no definitions are inline.
+
+	gob.Register(Leaf{})
+	gob.Register(Inner{})
+	gob.Register(Mid{})
+	gob.Register(Bag{})
+	gob.Register(Path{})
+
+	leaf := func(x int) M { return M{"gob_type": "Leaf", "X": x} }
+	inner := func(j interface{}) M { return M{"gob_type": "Inner", "J": j} }
+	outer := func(i interface{}, tail string) M {
+		return M{"type": "struct", "gob_type": "Outer", "value": M{"I": i, "Tail": tail}}
+	}
+
+	genMulti(dir, "interface_nested",
+		func(e *gob.Encoder) {
+			must(e.Encode(Outer{I: Inner{J: Leaf{X: 1}}, Tail: "a"}))
+			must(e.Encode(Outer{I: Inner{J: Leaf{X: 2}}, Tail: "b"}))
+			must(e.Encode(Outer{Tail: "c"}))
+		},
+		[]interface{}{
+			outer(inner(leaf(1)), "a"),
+			outer(inner(leaf(2)), "b"),
+			outer(nil, "c"),
+		})
+
+	genMulti(dir, "interface_nested_3level",
+		func(e *gob.Encoder) {
+			must(e.Encode(Outer{I: Mid{K: Inner{J: Leaf{X: 5}}}, Tail: "x"}))
+			must(e.Encode(Outer{I: Mid{K: Inner{J: Leaf{X: 6}}}, Tail: "y"}))
+		},
+		[]interface{}{
+			outer(M{"gob_type": "Mid", "K": inner(leaf(5))}, "x"),
+			outer(M{"gob_type": "Mid", "K": inner(leaf(6))}, "y"),
+		})
+
+	// A Bag inside an interface holds a slice and a map of interfaces, whose
+	// elements define Leaf and Inner mid-slice, and include non-struct values
+	// (string, int, []int) that travel with the singleton wrapper.
+	bag := func(n int) Bag {
+		return Bag{
+			Items: []any{Leaf{X: n}, Inner{J: Leaf{X: n + 1}}, "s", n + 2, []int{n, n}},
+			Index: map[string]any{"k": Leaf{X: n + 3}},
+		}
+	}
+	bagJSON := func(n int) M {
+		return M{
+			"gob_type": "Bag",
+			"Items":    []interface{}{leaf(n), inner(leaf(n + 1)), "s", n + 2, []int{n, n}},
+			"Index":    M{"k": leaf(n + 3)},
+		}
+	}
+	genMulti(dir, "interface_nested_collections",
+		func(e *gob.Encoder) {
+			must(e.Encode(Outer{I: bag(10), Tail: "first"}))
+			must(e.Encode(Outer{I: bag(20), Tail: "second"}))
+		},
+		[]interface{}{
+			outer(bagJSON(10), "first"),
+			outer(bagJSON(20), "second"),
+		})
+
+	// Interface values whose concrete types are not structs.
+	genMulti(dir, "interface_scalar",
+		func(e *gob.Encoder) {
+			must(e.Encode(Box{Value: 42}))
+			must(e.Encode(Box{Value: "hi"}))
+			must(e.Encode(Box{Value: []int{1, 2}}))
+		},
+		[]interface{}{
+			M{"type": "struct", "gob_type": "Box", "value": M{"Value": 42}},
+			M{"type": "struct", "gob_type": "Box", "value": M{"Value": "hi"}},
+			M{"type": "struct", "gob_type": "Box", "value": M{"Value": []int{1, 2}}},
+		})
+
+	// A top-level slice of interfaces: the first element's definition splits
+	// the message, so the slice's elements span two messages.
+	gen(dir, "interface_slice",
+		func(e *gob.Encoder) {
+			must(e.Encode([]any{Leaf{X: 1}, Leaf{X: 2}, Inner{J: Leaf{X: 3}}}))
+		},
+		M{
+			"type":      "slice",
+			"elem_type": "interface",
+			"value":     []interface{}{leaf(1), leaf(2), inner(leaf(3))},
+		})
+
+	// Path needs three new definitions (Path, []Vec, Vec): the first ends the
+	// value's message and the other two follow as messages of their own.
+	genMulti(dir, "interface_multi_defs",
+		func(e *gob.Encoder) {
+			must(e.Encode(Box{Value: Path{Name: "p", Pts: []Vec{{1, 2}, {3, 4}}}}))
+			must(e.Encode(Box{Value: Path{Name: "q", Pts: []Vec{{5, 6}}}}))
+		},
+		[]interface{}{
+			M{"type": "struct", "gob_type": "Box", "value": M{"Value": M{
+				"gob_type": "Path", "Name": "p", "Pts": []M{{"X": 1, "Y": 2}, {"X": 3, "Y": 4}}}}},
+			M{"type": "struct", "gob_type": "Box", "value": M{"Value": M{
+				"gob_type": "Path", "Name": "q", "Pts": []M{{"X": 5, "Y": 6}}}}},
+		})
+
+	// A top-level interface value: encoding a pointer to an interface sends
+	// the value with the bootstrap interface type ID 8, in the singleton
+	// wrapper, and the concrete type's definition splits the message.
+	gen(dir, "interface_toplevel",
+		func(e *gob.Encoder) {
+			var v any = Leaf{X: 9}
+			must(e.Encode(&v))
+		},
+		M{"type": "interface", "value": leaf(9)})
+
+	// --- Recursive type ---
+	// Node's field Next has Node's own type ID on the wire.
+
+	gen(dir, "recursive_type",
+		func(e *gob.Encoder) {
+			must(e.Encode(Node{Val: 1, Next: &Node{Val: 2, Next: &Node{Val: 3}}}))
+		},
+		M{
+			"type":     "struct",
+			"gob_type": "Node",
+			"value":    M{"Val": 1, "Next": M{"Val": 2, "Next": M{"Val": 3, "Next": nil}}},
 		})
 
 	fmt.Println("Done generating test data.")

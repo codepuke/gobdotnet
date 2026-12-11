@@ -1,0 +1,72 @@
+[
+  {
+    "gob_type": "Outer",
+    "type": "struct",
+    "value": {
+      "I": {
+        "Index": {
+          "k": {
+            "X": 13,
+            "gob_type": "Leaf"
+          }
+        },
+        "Items": [
+          {
+            "X": 10,
+            "gob_type": "Leaf"
+          },
+          {
+            "J": {
+              "X": 11,
+              "gob_type": "Leaf"
+            },
+            "gob_type": "Inner"
+          },
+          "s",
+          12,
+          [
+            10,
+            10
+          ]
+        ],
+        "gob_type": "Bag"
+      },
+      "Tail": "first"
+    }
+  },
+  {
+    "gob_type": "Outer",
+    "type": "struct",
+    "value": {
+      "I": {
+        "Index": {
+          "k": {
+            "X": 23,
+            "gob_type": "Leaf"
+          }
+        },
+        "Items": [
+          {
+            "X": 20,
+            "gob_type": "Leaf"
+          },
+          {
+            "J": {
+              "X": 21,
+              "gob_type": "Leaf"
+            },
+            "gob_type": "Inner"
+          },
+          "s",
+          22,
+          [
+            20,
+            20
+          ]
+        ],
+        "gob_type": "Bag"
+      },
+      "Tail": "second"
+    }
+  }
+]

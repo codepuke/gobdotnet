@@ -41,10 +41,14 @@ internal sealed record WireType(
 internal static class WireTypeDecoder
 {
     /// <summary>
-    /// Decode a <see cref="WireType"/> from the reader using gob's delta-encoded struct protocol.
+    /// Decode a <see cref="WireType"/> from the buffer using gob's delta-encoded struct protocol.
     /// The WireType struct has fields at delta positions 0–6 corresponding to the seven variants.
+    /// Like encoding/gob's struct decoder, a struct ends at a zero delta or at the end of
+    /// the message. Deltas that point past the last field, and type IDs outside int32 or
+    /// not positive where a type is referenced, are corrupt and throw
+    /// <see cref="GobDecodeException"/>.
     /// </summary>
-    public static WireType Decode(GobReader reader)
+    public static WireType Decode(GobBuffer reader)
     {
         ArrayWireType? arrayT = null;
         SliceWireType? sliceT = null;
@@ -54,15 +58,9 @@ internal static class WireTypeDecoder
         MarshalerWireType? binaryMarshalerT = null;
         MarshalerWireType? textMarshalerT = null;
 
-        int prevIndex = -1;
-        while (true)
+        int fieldIndex = -1;
+        while (NextField(reader, ref fieldIndex, 7, "WireType"))
         {
-            ulong delta = reader.ReadUInt();
-            if (delta == 0) break;
-
-            int fieldIndex = prevIndex + (int)delta;
-            prevIndex = fieldIndex;
-
             switch (fieldIndex)
             {
                 case 0: arrayT = DecodeArrayWireType(reader); break;
@@ -72,191 +70,174 @@ internal static class WireTypeDecoder
                 case 4: gobEncoderT = DecodeMarshalerWireType(reader); break;
                 case 5: binaryMarshalerT = DecodeMarshalerWireType(reader); break;
                 case 6: textMarshalerT = DecodeMarshalerWireType(reader); break;
-                default:
-                    throw new GobDecodeException($"Unknown WireType field index {fieldIndex}.");
             }
         }
 
         return new WireType(arrayT, sliceT, structT, mapT, gobEncoderT, binaryMarshalerT, textMarshalerT);
     }
 
-    private static CommonType DecodeCommonType(GobReader reader)
+    /// <summary>
+    /// Advances <paramref name="fieldIndex"/> to the next field present on the wire.
+    /// Returns false at the struct's end: a zero delta, or the end of the message.
+    /// The delta is checked against the fields left before it is added, so a huge
+    /// delta cannot wrap around to a valid (or negative) index.
+    /// </summary>
+    internal static bool NextField(GobBuffer reader, ref int fieldIndex, int fieldCount, string typeName)
+    {
+        if (reader.IsEmpty) return false;
+        ulong delta = reader.ReadUInt();
+        if (delta == 0) return false;
+        if (delta > (ulong)(fieldCount - 1 - fieldIndex))
+            throw new GobDecodeException(
+                $"Field delta {delta} after field {fieldIndex} is out of range for {typeName} ({fieldCount} fields).");
+        fieldIndex += (int)delta;
+        return true;
+    }
+
+    /// <summary>Reads the ID of a type a definition refers to: it must be positive.</summary>
+    private static int ReadTypeReference(GobBuffer reader)
+    {
+        int id = reader.ReadTypeId();
+        if (id <= 0)
+            throw new GobDecodeException($"Type definition refers to invalid type ID {id}.");
+        return id;
+    }
+
+    private static CommonType DecodeCommonType(GobBuffer reader)
     {
         string name = "";
         int id = 0;
 
-        int prevIndex = -1;
-        while (true)
+        int fieldIndex = -1;
+        while (NextField(reader, ref fieldIndex, 2, "CommonType"))
         {
-            ulong delta = reader.ReadUInt();
-            if (delta == 0) break;
-
-            int fieldIndex = prevIndex + (int)delta;
-            prevIndex = fieldIndex;
-
             switch (fieldIndex)
             {
                 case 0: name = reader.ReadString(); break;
-                case 1: id = (int)reader.ReadInt(); break;
-                default: throw new GobDecodeException($"Unknown CommonType field {fieldIndex}.");
+                case 1: id = reader.ReadTypeId(); break;
             }
         }
 
         return new CommonType(name, id);
     }
 
-    private static ArrayWireType DecodeArrayWireType(GobReader reader)
+    private static ArrayWireType DecodeArrayWireType(GobBuffer reader)
     {
         var common = new CommonType("", 0);
         int elem = 0;
         int len = 0;
 
-        int prevIndex = -1;
-        while (true)
+        int fieldIndex = -1;
+        while (NextField(reader, ref fieldIndex, 3, "ArrayType"))
         {
-            ulong delta = reader.ReadUInt();
-            if (delta == 0) break;
-
-            int fieldIndex = prevIndex + (int)delta;
-            prevIndex = fieldIndex;
-
             switch (fieldIndex)
             {
                 case 0: common = DecodeCommonType(reader); break;
-                case 1: elem = (int)reader.ReadInt(); break;
-                case 2: len = (int)reader.ReadInt(); break;
-                default: throw new GobDecodeException($"Unknown ArrayWireType field {fieldIndex}.");
+                case 1: elem = ReadTypeReference(reader); break;
+                case 2:
+                    long l = reader.ReadInt();
+                    if (l is < 0 or > int.MaxValue)
+                        throw new GobDecodeException($"Array length {l} is out of range.");
+                    len = (int)l;
+                    break;
             }
         }
 
         return new ArrayWireType(common, elem, len);
     }
 
-    private static SliceWireType DecodeSliceWireType(GobReader reader)
+    private static SliceWireType DecodeSliceWireType(GobBuffer reader)
     {
         var common = new CommonType("", 0);
         int elem = 0;
 
-        int prevIndex = -1;
-        while (true)
+        int fieldIndex = -1;
+        while (NextField(reader, ref fieldIndex, 2, "SliceType"))
         {
-            ulong delta = reader.ReadUInt();
-            if (delta == 0) break;
-
-            int fieldIndex = prevIndex + (int)delta;
-            prevIndex = fieldIndex;
-
             switch (fieldIndex)
             {
                 case 0: common = DecodeCommonType(reader); break;
-                case 1: elem = (int)reader.ReadInt(); break;
-                default: throw new GobDecodeException($"Unknown SliceWireType field {fieldIndex}.");
+                case 1: elem = ReadTypeReference(reader); break;
             }
         }
 
         return new SliceWireType(common, elem);
     }
 
-    private static StructWireType DecodeStructWireType(GobReader reader)
+    private static StructWireType DecodeStructWireType(GobBuffer reader)
     {
         var common = new CommonType("", 0);
         var fields = new List<FieldWireType>();
 
-        int prevIndex = -1;
-        while (true)
+        int fieldIndex = -1;
+        while (NextField(reader, ref fieldIndex, 2, "StructType"))
         {
-            ulong delta = reader.ReadUInt();
-            if (delta == 0) break;
-
-            int fieldIndex = prevIndex + (int)delta;
-            prevIndex = fieldIndex;
-
             switch (fieldIndex)
             {
                 case 0: common = DecodeCommonType(reader); break;
                 case 1:
-                    // Field slice: uint count, then N FieldWireType structs.
+                    // Field slice: uint count, then N FieldWireType structs. Each takes at
+                    // least one byte, so a count beyond the message is corrupt; the list
+                    // grows as fields arrive rather than trusting the count.
                     ulong count = reader.ReadUInt();
+                    if (count > (ulong)reader.Remaining)
+                        throw new GobDecodeException(
+                            $"Struct field count {count} overruns the {reader.Remaining} bytes left in the message.");
                     for (ulong i = 0; i < count; i++)
                         fields.Add(DecodeFieldWireType(reader));
                     break;
-                default: throw new GobDecodeException($"Unknown StructWireType field {fieldIndex}.");
             }
         }
 
         return new StructWireType(common, fields);
     }
 
-    private static FieldWireType DecodeFieldWireType(GobReader reader)
+    private static FieldWireType DecodeFieldWireType(GobBuffer reader)
     {
         string name = "";
         int id = 0;
 
-        int prevIndex = -1;
-        while (true)
+        int fieldIndex = -1;
+        while (NextField(reader, ref fieldIndex, 2, "FieldType"))
         {
-            ulong delta = reader.ReadUInt();
-            if (delta == 0) break;
-
-            int fieldIndex = prevIndex + (int)delta;
-            prevIndex = fieldIndex;
-
             switch (fieldIndex)
             {
                 case 0: name = reader.ReadString(); break;
-                case 1: id = (int)reader.ReadInt(); break;
-                default: throw new GobDecodeException($"Unknown FieldWireType field {fieldIndex}.");
+                case 1: id = ReadTypeReference(reader); break;
             }
         }
 
         return new FieldWireType(name, id);
     }
 
-    private static MapWireType DecodeMapWireType(GobReader reader)
+    private static MapWireType DecodeMapWireType(GobBuffer reader)
     {
         var common = new CommonType("", 0);
         int key = 0;
         int elem = 0;
 
-        int prevIndex = -1;
-        while (true)
+        int fieldIndex = -1;
+        while (NextField(reader, ref fieldIndex, 3, "MapType"))
         {
-            ulong delta = reader.ReadUInt();
-            if (delta == 0) break;
-
-            int fieldIndex = prevIndex + (int)delta;
-            prevIndex = fieldIndex;
-
             switch (fieldIndex)
             {
                 case 0: common = DecodeCommonType(reader); break;
-                case 1: key = (int)reader.ReadInt(); break;
-                case 2: elem = (int)reader.ReadInt(); break;
-                default: throw new GobDecodeException($"Unknown MapWireType field {fieldIndex}.");
+                case 1: key = ReadTypeReference(reader); break;
+                case 2: elem = ReadTypeReference(reader); break;
             }
         }
 
         return new MapWireType(common, key, elem);
     }
 
-    private static MarshalerWireType DecodeMarshalerWireType(GobReader reader)
+    private static MarshalerWireType DecodeMarshalerWireType(GobBuffer reader)
     {
         // gobEncoderType / binaryMarshalerType / textMarshalerType each have
         // embedded CommonType as field 0. Decode the outer struct's delta loop.
         var common = new CommonType("", 0);
-        int prevIndex = -1;
-        while (true)
-        {
-            ulong delta = reader.ReadUInt();
-            if (delta == 0) break;
-            int fieldIndex = prevIndex + (int)delta;
-            prevIndex = fieldIndex;
-            switch (fieldIndex)
-            {
-                case 0: common = DecodeCommonType(reader); break;
-                default: throw new GobDecodeException($"Unknown MarshalerWireType field {fieldIndex}.");
-            }
-        }
+        int fieldIndex = -1;
+        while (NextField(reader, ref fieldIndex, 1, "MarshalerType"))
+            common = DecodeCommonType(reader);
         return new MarshalerWireType(common);
     }
 }
