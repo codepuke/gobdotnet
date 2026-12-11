@@ -364,6 +364,13 @@ Schema inference rules (applied by both the source generator and the reflection 
 - `object` → `GobFieldType.Interface`
 - `BigInteger` → throws `GobEncodeException` at schema derivation
 
+A class may lead back to itself through its properties, directly (`Node? Next`) or
+through other classes (`Ping.Pong`, `Pong.Ping`), as Go's `type Node struct { Next *Node }`
+does. Both paths register a schema before deriving its fields, so the property that
+closes the cycle refers to the schema being built and the result is a schema that refers
+to itself. Reflection keeps the schemas of one `For` call in a dictionary keyed by type;
+the generator builds its schemas assign-then-fill under one lock (see below).
+
 ### Field Ordering
 
 Field order on the wire matters for cross-language round-trips. We resolve it in this priority order:
@@ -386,7 +393,7 @@ Mixed usage (some properties with `Order`, some without) is a compile-time error
 
 For each `partial` class decorated with `[GobStruct]`, the generator emits:
 
-1. A static `GobSchema` instance cached per type.
+1. A `GobSchema` per type, built on first use and cached.
 2. A fast-path encoder method that skips reflection.
 3. A fast-path decoder that constructs the POCO and sets properties directly.
 
@@ -406,10 +413,31 @@ Example generated output (conceptual, actual output may vary):
 ```csharp
 partial class Point : IGobStructGenerated
 {
-    internal static readonly GobSchema __GobSchema = new GobSchema(
-        "Point",
-        ("X", GobFieldType.Int),
-        ("Y", GobFieldType.Int));
+    private static GobSchema? __gobSchema;
+    private static GobSchema? __gobSchemaBuilding;
+
+    internal static GobSchema __GobSchema
+    {
+        get
+        {
+            lock (GobSchema.GeneratedSchemaLock)
+            {
+                if (__gobSchema != null) return __gobSchema;
+                if (__gobSchemaBuilding != null) return __gobSchemaBuilding; // a cycle
+                var fields = new List<(string, GobFieldType)>(2);
+                var schema = new GobSchema("Point", fields);
+                __gobSchemaBuilding = schema;                  // assign...
+                try
+                {
+                    fields.Add(("X", GobFieldType.Int));       // ...then fill
+                    fields.Add(("Y", GobFieldType.Int));
+                    __gobSchema = schema;
+                }
+                finally { __gobSchemaBuilding = null; }
+                return schema;
+            }
+        }
+    }
 
     static GobSchema IGobStructGenerated.Schema => __GobSchema;
 
@@ -431,6 +459,16 @@ partial class Point : IGobStructGenerated
     }
 }
 ```
+
+The schema is a property rather than a `static readonly` field because a field
+initializer for `Node` would read `Node.__GobSchema` while it is still null, and
+`Lazy<T>` throws when its own initialization asks for its value. Assign-then-fill
+hands the in-progress schema to the property that closes a cycle. One lock,
+`GobSchema.GeneratedSchemaLock`, covers every generated type: `Monitor` lets the
+building thread take it again, no other thread can see a schema half filled, and two
+threads building two mutually recursive types cannot deadlock. A property of a
+`[GobStruct]` class that is not `partial` (or not in the compilation) uses
+`GobSchema.For(typeof(T))` instead.
 
 ### Generator requirements
 
@@ -1331,7 +1369,6 @@ Documented limitations (equivalent to those in the Python port plus C#-specific 
 - Async streaming API (`EncodeAsync`, `DecodeAsync`).
 - Go interface types other than `interface{}` (typed interfaces).
 - `chan`, `func`, pointer types (not encoded by gob).
-- Recursive/self-referential types.
 - Versioning / schema evolution across type definition changes beyond gob's native behavior.
 - NuGet package publishing.
 - Preserving full IANA zone names for `time.Time` (application-layer concern).

@@ -432,6 +432,48 @@ public class GoVerifyTests
     }
 
     [SkippableFact]
+    public void GoVerify_RecursiveClass_LinkedList()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // A [GobStruct] class with a property of its own type, by both schema paths.
+        foreach (var data in new[]
+        {
+            Gob.Encode(RecursiveSchemaTests.GenList(1, 2, 3)),
+            Gob.Encode(RecursiveSchemaTests.ReflList(1, 2, 3)),
+        })
+        {
+            var value = RunGoVerify("recursive_type", data);
+            var vals = new List<long>();
+            for (var n = value; n.ValueKind != JsonValueKind.Null; n = n.GetProperty("Next"))
+                vals.Add(n.GetProperty("Val").GetInt64());
+            Assert.Equal(new long[] { 1, 2, 3 }, vals);
+        }
+    }
+
+    [SkippableFact]
+    public void GoVerify_MutuallyRecursiveClasses()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        foreach (var data in new[]
+        {
+            Gob.Encode(RecursiveSchemaTests.GenPingPong()),
+            Gob.Encode(RecursiveSchemaTests.ReflPingPong()),
+        })
+        {
+            var ping = RunGoVerify("mutual_recursion", data);
+            var pong = ping.GetProperty("Pong");
+            var inner = pong.GetProperty("Ping");
+            Assert.Equal(1, ping.GetProperty("N").GetInt64());
+            Assert.Equal("Pong", pong.GetProperty("gob_type").GetString());
+            Assert.Equal(2, pong.GetProperty("M").GetInt64());
+            Assert.Equal(3, inner.GetProperty("N").GetInt64());
+            Assert.Equal(JsonValueKind.Null, inner.GetProperty("Pong").ValueKind);
+        }
+    }
+
+    [SkippableFact]
     public void GoVerify_RecursiveType_DecodedAndReencoded()
     {
         Skip.IfNot(GoAvailable(), "go not on PATH");

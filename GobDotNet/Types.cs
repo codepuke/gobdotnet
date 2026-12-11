@@ -1,4 +1,6 @@
 using System.Collections;
+using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Reflection;
 
@@ -61,46 +63,71 @@ public sealed class GobSchema
         Fields = fields;
     }
 
-    public static GobSchema For<T>() where T : class
+    /// <summary>
+    /// The lock under which source-generated schemas are built. Not for use outside
+    /// generated code.
+    /// </summary>
+    /// <remarks>
+    /// A generated schema is created, then made visible to its own type, then filled in,
+    /// so a property that leads back to the type (<c>Node? Next</c>, or a cycle through
+    /// other types) refers to the schema being filled instead of recursing forever.
+    /// Every generated type takes this one lock, which a thread may take again while it
+    /// holds it, so no other thread sees a schema half filled, and two threads building
+    /// two mutually recursive types cannot deadlock.
+    /// </remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static object GeneratedSchemaLock { get; } = new();
+
+    /// <summary>
+    /// The schema of a <c>[GobStruct]</c> type: the one the source generator emitted
+    /// for a <c>partial</c> class, or else one derived by reflection, as
+    /// <see cref="For(Type)"/> does.
+    /// </summary>
+    public static GobSchema For<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.NonPublicProperties)] T>() where T : class
     {
-        // Source generator path: use the __GobSchema field emitted at compile time.
+        // Source generator path: use the __GobSchema property emitted at compile time.
         if (typeof(IGobStructGenerated).IsAssignableFrom(typeof(T)))
         {
-            var field = typeof(T).GetField("__GobSchema",
+            var property = typeof(T).GetProperty("__GobSchema",
                 BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly);
-            if (field?.GetValue(null) is GobSchema generated)
+            if (property?.GetValue(null) is GobSchema generated)
                 return generated;
         }
         return For(typeof(T));
     }
 
+    /// <summary>
+    /// Derives the schema of a <c>[GobStruct]</c> type by reflection. A type that leads
+    /// back to itself through its properties, directly (<c>Node? Next</c>) or through
+    /// other types, gets a schema that refers to itself, as Go's
+    /// <c>type Node struct { Next *Node }</c> does on the wire.
+    /// </summary>
     public static GobSchema For(Type t)
     {
         ArgumentNullException.ThrowIfNull(t);
+        return Derive(t, []);
+    }
+
+    /// <summary>
+    /// Derives a schema, registering it in <paramref name="derived"/> before its fields
+    /// are derived, so a property that leads back to a type still being derived refers
+    /// to that type's schema instead of recursing forever.
+    /// </summary>
+    internal static GobSchema Derive(Type t, Dictionary<Type, GobSchema> derived)
+    {
+        if (derived.TryGetValue(t, out var known)) return known;
+
         var attr = t.GetCustomAttribute<GobStructAttribute>()
             ?? throw new GobEncodeException($"Type {t.Name} is not decorated with [GobStruct].");
 
-        var props = t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p.GetCustomAttribute<GobFieldAttribute>()?.Ignore != true)
-            .ToArray();
-
-        bool anyHaveOrder = props.Any(p => (p.GetCustomAttribute<GobFieldAttribute>()?.Order ?? 0) > 0);
-        bool someHaveOrder = anyHaveOrder && props.Any(p => (p.GetCustomAttribute<GobFieldAttribute>()?.Order ?? 0) == 0);
-        if (someHaveOrder)
-            throw new GobEncodeException($"Mixed [GobField(Order=N)] usage on {t.Name}: all or none must specify Order.");
-
-        var ordered = anyHaveOrder
-            ? props.OrderBy(p => p.GetCustomAttribute<GobFieldAttribute>()?.Order ?? 0)
-            : props.OrderBy(p => p.MetadataToken);
-
-        var fields = ordered.Select(p =>
-        {
-            string name = p.GetCustomAttribute<GobFieldAttribute>()?.Name ?? p.Name;
-            GobFieldType type = GobFieldTypeHelper.FromCSharpType(p.PropertyType);
-            return (name, type);
-        }).ToArray();
-
-        return new GobSchema(attr.GoTypeName, fields);
+        var props = GobFieldTypeHelper.GobProperties(t);
+        var fields = new List<(string, GobFieldType)>(props.Count);
+        var schema = new GobSchema(attr.GoTypeName, fields);
+        derived[t] = schema;
+        foreach (var (name, prop) in props)
+            fields.Add((name, GobFieldTypeHelper.FromCSharpType(prop.PropertyType, derived)));
+        return schema;
     }
 }
 
@@ -303,7 +330,42 @@ public interface IGobStructGenerated
 
 internal static class GobFieldTypeHelper
 {
-    internal static GobFieldType FromCSharpType(Type t)
+    /// <summary>
+    /// The properties of a <c>[GobStruct]</c> type that go on the wire, in wire order,
+    /// each with its Go field name: public instance properties not marked
+    /// <c>[GobField(Ignore = true)]</c>, ordered by <c>[GobField(Order = N)]</c> when
+    /// given, else by declaration.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Reflection fallback path. AOT users should use the source generator.")]
+    internal static IReadOnlyList<(string Name, PropertyInfo Property)> GobProperties(Type t)
+    {
+        var props = t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.GetCustomAttribute<GobFieldAttribute>()?.Ignore != true)
+            .ToArray();
+
+        bool anyHaveOrder = props.Any(p => (p.GetCustomAttribute<GobFieldAttribute>()?.Order ?? 0) > 0);
+        bool someHaveOrder = anyHaveOrder && props.Any(p => (p.GetCustomAttribute<GobFieldAttribute>()?.Order ?? 0) == 0);
+        if (someHaveOrder)
+            throw new GobEncodeException($"Mixed [GobField(Order=N)] usage on {t.Name}: all or none must specify Order.");
+
+        var ordered = anyHaveOrder
+            ? props.OrderBy(p => p.GetCustomAttribute<GobFieldAttribute>()?.Order ?? 0)
+            : props.OrderBy(p => p.MetadataToken);
+
+        return ordered
+            .Select(p => (p.GetCustomAttribute<GobFieldAttribute>()?.Name ?? p.Name, p))
+            .ToArray();
+    }
+
+    internal static GobFieldType FromCSharpType(Type t) => FromCSharpType(t, []);
+
+    /// <summary>
+    /// Maps a C# type to its gob field type. <paramref name="derived"/> holds the
+    /// schemas of the <c>[GobStruct]</c> types already derived, or being derived, by
+    /// the enclosing <see cref="GobSchema.Derive"/>.
+    /// </summary>
+    internal static GobFieldType FromCSharpType(Type t, Dictionary<Type, GobSchema> derived)
     {
         if (t == typeof(bool)) return GobFieldType.Bool;
         if (t == typeof(long) || t == typeof(int) || t == typeof(short) || t == typeof(sbyte))
@@ -322,20 +384,20 @@ internal static class GobFieldTypeHelper
             throw new GobEncodeException("BigInteger is not supported as a gob field type.");
 
         if (t.IsArray && t.GetElementType() != null)
-            return GobFieldType.SliceOf(FromCSharpType(t.GetElementType()!));
+            return GobFieldType.SliceOf(FromCSharpType(t.GetElementType()!, derived));
 
         if (t.IsGenericType)
         {
             var def = t.GetGenericTypeDefinition();
             var args = t.GetGenericArguments();
             if (def == typeof(List<>) || def == typeof(IList<>))
-                return GobFieldType.SliceOf(FromCSharpType(args[0]));
+                return GobFieldType.SliceOf(FromCSharpType(args[0], derived));
             if (def == typeof(Dictionary<,>))
-                return GobFieldType.MapOf(FromCSharpType(args[0]), FromCSharpType(args[1]));
+                return GobFieldType.MapOf(FromCSharpType(args[0], derived), FromCSharpType(args[1], derived));
         }
 
         if (t.GetCustomAttribute<GobStructAttribute>() != null)
-            return GobFieldType.StructOf(GobSchema.For(t));
+            return GobFieldType.StructOf(GobSchema.Derive(t, derived));
 
         throw new GobEncodeException($"Unsupported type for gob encoding: {t.FullName}");
     }

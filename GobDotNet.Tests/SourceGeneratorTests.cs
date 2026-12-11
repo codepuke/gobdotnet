@@ -33,13 +33,14 @@ public partial class SourceGeneratorTests
     }
 
     [Fact]
-    public void GeneratorPath_UsesGeneratedSchemaField()
+    public void GeneratorPath_UsesGeneratedSchemaProperty()
     {
-        var field = typeof(GenPoint).GetField("__GobSchema",
+        var property = typeof(GenPoint).GetProperty("__GobSchema",
             BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly);
-        Assert.NotNull(field);
+        Assert.NotNull(property);
         var schema = GobSchema.For<GenPoint>();
-        Assert.Same(field.GetValue(null), schema);
+        Assert.Same(property.GetValue(null), schema);
+        Assert.Same(schema, GobSchema.For<GenPoint>());
     }
 
     [Fact]
@@ -208,6 +209,106 @@ namespace Test {
         Assert.Contains(diags, d => d.Id == "GOB004");
     }
 
+    // ── Recursive types: the generated code itself ────────────────────────────
+
+    // A linked list, two mutually recursive types, a type that holds a list of
+    // itself, and a reference to a [GobStruct] class the generator does not extend
+    // (not partial), whose schema comes from reflection.
+    private const string RecursiveSource = @"
+#nullable enable
+using System.Collections.Generic;
+using GobDotNet;
+namespace Test {
+    [GobStruct(""Node"")]
+    public partial class Node { public long Val { get; set; } public Node? Next { get; set; } }
+
+    [GobStruct(""Ping"")]
+    public partial class Ping { public long N { get; set; } public Pong? Pong { get; set; } }
+
+    [GobStruct(""Pong"")]
+    public partial class Pong { public long M { get; set; } public Ping? Ping { get; set; } }
+
+    [GobStruct(""Tree"")]
+    public partial class Tree
+    {
+        public string Name { get; set; } = """";
+        public List<Tree> Kids { get; set; } = new();
+        public Leaf Leaf { get; set; } = new();
+    }
+
+    [GobStruct(""Leaf"")]
+    public class Leaf { public long X { get; set; } }
+}";
+
+    [Fact]
+    public void Generator_RecursiveTypes_GeneratedCodeCompilesCleanly()
+    {
+        var (output, run) = RunGenerator(RecursiveSource);
+
+        Assert.Equal(4, run.GeneratedTrees.Length);
+        var problems = output.GetDiagnostics()
+            .Where(d => d.Severity == DiagnosticSeverity.Error
+                || (d.Severity == DiagnosticSeverity.Warning
+                    && d.Location.SourceTree?.FilePath.EndsWith(".GobDotNet.g.cs") == true))
+            .ToList();
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void Generator_RecursiveTypes_SchemaBuiltAssignThenFillUnderTheSharedLock()
+    {
+        var (_, run) = RunGenerator(RecursiveSource);
+        string node = run.GeneratedTrees
+            .Single(t => t.FilePath.EndsWith("Test.Node.GobDotNet.g.cs"))
+            .GetText().ToString();
+
+        Assert.Contains("lock (global::GobDotNet.GobSchema.GeneratedSchemaLock)", node);
+        Assert.Contains("__gobSchemaBuilding = schema;", node);
+        Assert.Contains("global::GobDotNet.GobFieldType.StructOf(global::Test.Node.__GobSchema)", node);
+        // Lazy<T> throws when its own initialization asks for its value, and a static
+        // initializer would read the field while it is still null.
+        Assert.DoesNotContain("Lazy<", node);
+        Assert.DoesNotContain("static readonly global::GobDotNet.GobSchema", node);
+    }
+
+    [Fact]
+    public void Generator_RecursiveTypes_SchemasReferToThemselvesAtRunTime()
+    {
+        var (output, _) = RunGenerator(RecursiveSource);
+        using var image = new MemoryStream();
+        var emitted = output.Emit(image);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+
+        var context = new System.Runtime.Loader.AssemblyLoadContext("recursive-generator-test", isCollectible: true);
+        try
+        {
+            image.Position = 0;
+            var assembly = context.LoadFromStream(image);
+            GobSchema SchemaOf(string type) => (GobSchema)assembly.GetType(type)!
+                .GetProperty("__GobSchema", BindingFlags.NonPublic | BindingFlags.Static)!
+                .GetValue(null)!;
+            static GobSchema Nested(GobFieldType type) => Assert.IsType<StructType>(type).Schema;
+
+            var node = SchemaOf("Test.Node");
+            Assert.Same(node, Nested(node.Fields[1].Type));
+
+            var ping = SchemaOf("Test.Ping");
+            var pong = Nested(ping.Fields[1].Type);
+            Assert.Same(SchemaOf("Test.Pong"), pong);
+            Assert.Same(ping, Nested(pong.Fields[1].Type));
+
+            var tree = SchemaOf("Test.Tree");
+            Assert.Same(tree, Nested(Assert.IsType<SliceType>(tree.Fields[1].Type).Elem));
+            var leaf = Nested(tree.Fields[2].Type);
+            Assert.Equal("Leaf", leaf.Name);
+            Assert.Equal("X", Assert.Single(leaf.Fields).Name);
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
     // ── Fixture types ─────────────────────────────────────────────────────────
 
     [GobStruct("GenPoint")]
@@ -261,6 +362,26 @@ namespace Test {
     {
         public void WriteField(string name, GobFieldType type, object? value)
             => captures.Add((name, type, value));
+    }
+
+    /// <summary>Runs the generator over <paramref name="source"/>; returns the compilation with its output added.</summary>
+    private static (Compilation Output, GeneratorDriverRunResult Run) RunGenerator(string source)
+    {
+        var refs = AppDomain.CurrentDomain.GetAssemblies()
+            .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
+            .Select(a => MetadataReference.CreateFromFile(a.Location))
+            .Cast<MetadataReference>()
+            .ToList();
+
+        var compilation = CSharpCompilation.Create(
+            "GeneratorOutputTest",
+            [CSharpSyntaxTree.ParseText(source)],
+            refs,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var driver = CSharpGeneratorDriver.Create(new GobStructGenerator())
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+        return (output, driver.GetRunResult());
     }
 
     private static ImmutableArray<Diagnostic> CompileAndGetGeneratorDiagnostics(string source)

@@ -244,6 +244,17 @@ GobSchema schema = GobSchema.For<Point>();   // source generator path, then refl
 GobSchema schema = GobSchema.For(typeof(Point));
 ```
 
+Recursive types work on both paths. A class with a property of its own type, like Go's `type Node struct { Val int; Next *Node }`, or two classes that refer to each other, get schemas that refer to themselves:
+
+```csharp
+[GobStruct("Node")]
+public partial class Node
+{
+    public long Val { get; set; }
+    public Node? Next { get; set; }   // null is Go's nil pointer, and is omitted
+}
+```
+
 ### GobFieldType Descriptors
 
 ```csharp
@@ -295,7 +306,7 @@ The `GobDotNet.SourceGenerators` project is an incremental Roslyn source generat
 
 **What it generates** for each eligible class:
 
-- A cached `GobSchema` static field derived from property declaration order (reliable, unlike `MetadataToken` ordering from reflection).
+- A `GobSchema` derived from property declaration order (reliable, unlike `MetadataToken` ordering from reflection), built on first use and cached. A class that refers to itself (`Node? Next`) or to another class that refers back gets a schema that refers to itself: the schema is made visible to its own class before its fields are filled in, under one lock shared by every generated class.
 - An `IGobStructGenerated` interface implementation with `CreateFromFields` and `WriteFields` — pure code with no reflection at runtime, fully NativeAOT-compatible.
 
 `GobSchema.For<T>()` checks for `IGobStructGenerated` first and uses the generated schema, falling back to reflection only for non-`partial` classes.

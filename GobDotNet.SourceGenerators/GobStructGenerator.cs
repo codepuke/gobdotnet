@@ -212,12 +212,7 @@ public sealed class GobStructGenerator : IIncrementalGenerator
 
         sb.AppendLine($"{indent}partial class {info.ClassName} : global::GobDotNet.IGobStructGenerated");
         sb.AppendLine($"{indent}{{");
-        sb.AppendLine($"{indent}    internal static readonly global::GobDotNet.GobSchema __GobSchema =");
-        sb.AppendLine($"{indent}        new global::GobDotNet.GobSchema(");
-        sb.AppendLine($"{indent}            \"{info.GoTypeName}\"");
-        foreach (var f in info.Fields)
-            sb.AppendLine($"{indent}            , (\"{f.GoName}\", {f.FieldTypeExpr})");
-        sb.AppendLine($"{indent}        );");
+        AppendSchemaProperty(sb, indent + "    ", info);
         sb.AppendLine();
         sb.AppendLine($"{indent}    static global::GobDotNet.GobSchema global::GobDotNet.IGobStructGenerated.Schema => __GobSchema;");
         sb.AppendLine();
@@ -271,9 +266,72 @@ public sealed class GobStructGenerator : IIncrementalGenerator
         spc.AddSource(hintName, sb.ToString());
     }
 
+    /// <summary>
+    /// Emits <c>__GobSchema</c>: a schema built on first use, assign-then-fill, under
+    /// <c>GobSchema.GeneratedSchemaLock</c>. The schema is made visible to its own type
+    /// before its fields are filled in, so a property that leads back to the type
+    /// (<c>Node? Next</c>, or a cycle through other types) gets the schema being built
+    /// instead of recursing forever. A static initializer cannot do this: it would read
+    /// the field while it is still null. Nor can <c>Lazy&lt;T&gt;</c>, which throws when
+    /// its own initialization asks for its value.
+    /// </summary>
+    private static void AppendSchemaProperty(StringBuilder sb, string indent, ClassInfo info)
+    {
+        const string schemaType = "global::GobDotNet.GobSchema";
+        const string fieldListType =
+            "global::System.Collections.Generic.List<(string, global::GobDotNet.GobFieldType)>";
+
+        sb.AppendLine($"{indent}private static {schemaType}? __gobSchema;");
+        sb.AppendLine($"{indent}private static {schemaType}? __gobSchemaBuilding;");
+        sb.AppendLine();
+        sb.AppendLine($"{indent}internal static {schemaType} __GobSchema");
+        sb.AppendLine($"{indent}{{");
+        sb.AppendLine($"{indent}    get");
+        sb.AppendLine($"{indent}    {{");
+        sb.AppendLine($"{indent}        lock ({schemaType}.GeneratedSchemaLock)");
+        sb.AppendLine($"{indent}        {{");
+        sb.AppendLine($"{indent}            if (__gobSchema != null) return __gobSchema;");
+        sb.AppendLine($"{indent}            // Asked for again while its fields are being built: a property");
+        sb.AppendLine($"{indent}            // leads back here. Hand out the schema being filled in.");
+        sb.AppendLine($"{indent}            if (__gobSchemaBuilding != null) return __gobSchemaBuilding;");
+        sb.AppendLine($"{indent}            var fields = new {fieldListType}({info.Fields.Count});");
+        sb.AppendLine($"{indent}            var schema = new {schemaType}(\"{info.GoTypeName}\", fields);");
+        sb.AppendLine($"{indent}            __gobSchemaBuilding = schema;");
+        sb.AppendLine($"{indent}            try");
+        sb.AppendLine($"{indent}            {{");
+        foreach (var f in info.Fields)
+            sb.AppendLine($"{indent}                fields.Add((\"{f.GoName}\", {f.FieldTypeExpr}));");
+        sb.AppendLine($"{indent}                __gobSchema = schema;");
+        sb.AppendLine($"{indent}            }}");
+        sb.AppendLine($"{indent}            finally");
+        sb.AppendLine($"{indent}            {{");
+        sb.AppendLine($"{indent}                __gobSchemaBuilding = null;");
+        sb.AppendLine($"{indent}            }}");
+        sb.AppendLine($"{indent}            return schema;");
+        sb.AppendLine($"{indent}        }}");
+        sb.AppendLine($"{indent}    }}");
+        sb.AppendLine($"{indent}}}");
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static string Indent(int depth) => new string(' ', depth * 4);
+
+    /// <summary>
+    /// Whether this generator emits <c>__GobSchema</c> for a <c>[GobStruct]</c> type: a
+    /// concrete class declared <c>partial</c> in the compilation being generated.
+    /// </summary>
+    private static bool HasGeneratedSchema(ITypeSymbol type)
+    {
+        if (type.TypeKind != TypeKind.Class || type.IsAbstract) return false;
+        foreach (var reference in type.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is TypeDeclarationSyntax declaration
+                && declaration.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword)))
+                return true;
+        }
+        return false;
+    }
 
     private static bool IsIgnored(IPropertySymbol prop)
     {
@@ -442,8 +500,17 @@ public sealed class GobStructGenerator : IIncrementalGenerator
             .Any(a => a.AttributeClass?.ToDisplayString() == "GobDotNet.GobStructAttribute");
         if (hasGobStruct)
         {
-            fieldTypeExpr = $"global::GobDotNet.GobFieldType.StructOf({fqn}.__GobSchema)";
-            wireCast = $"({fqn})"; outerCast = ""; zeroValue = $"new {fqn}()";
+            // fqn carries a nullable annotation ("Node?"), which may not be used to name
+            // the type in a member access or an object creation.
+            string typeName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            string schemaExpr = HasGeneratedSchema(type)
+                ? $"{typeName}.__GobSchema"
+                : $"global::GobDotNet.GobSchema.For(typeof({typeName}))";
+            fieldTypeExpr = $"global::GobDotNet.GobFieldType.StructOf({schemaExpr})";
+            wireCast = $"({fqn})"; outerCast = "";
+            zeroValue = type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated
+                ? "null"
+                : $"new {typeName}()";
             return true;
         }
 

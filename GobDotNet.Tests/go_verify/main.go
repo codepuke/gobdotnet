@@ -100,6 +100,18 @@ type Node struct {
 	Next *Node
 }
 
+// Ping and Pong are mutually recursive, each through a pointer to the other.
+type Ping struct {
+	N    int
+	Pong *Pong
+}
+
+// Pong is Ping's other half.
+type Pong struct {
+	M    int
+	Ping *Ping
+}
+
 // --- Result type ---
 
 type result struct {
@@ -351,6 +363,14 @@ func run(testName string, data []byte) {
 
 	case "recursive_type":
 		v, err := decode[Node](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(tagged(reflect.ValueOf(v)))
+
+	case "mutual_recursion":
+		v, err := decode[Ping](data)
 		if err != nil {
 			writeErr(err.Error())
 			return
