@@ -82,18 +82,18 @@ or as a plain clone:
 git clone --branch v0.1.0 --depth 1 https://github.com/codepuke/gobdotnet.git external/gobdotnet
 ```
 
-Then reference the library, and the source generator as an analyzer, from your `.csproj`:
+Keep the checkout outside your project's folder, since the SDK compiles every `.cs` file under a project: here the repository holds `MyApp/MyApp.csproj` and `external/gobdotnet` side by side. Then reference the library, and the source generator as an analyzer, from `MyApp.csproj`:
 
 ```xml
 <ItemGroup>
-  <ProjectReference Include="external/gobdotnet/GobDotNet/GobDotNet.csproj" />
+  <ProjectReference Include="../external/gobdotnet/GobDotNet/GobDotNet.csproj" />
   <!-- Optional: source generator for AOT support and compile-time validation -->
-  <ProjectReference Include="external/gobdotnet/GobDotNet.SourceGenerators/GobDotNet.SourceGenerators.csproj"
+  <ProjectReference Include="../external/gobdotnet/GobDotNet.SourceGenerators/GobDotNet.SourceGenerators.csproj"
                     OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
 </ItemGroup>
 ```
 
-The paths are relative to your `.csproj`; adjust them if the checkout lives elsewhere. To upgrade, check out a newer tag and rebuild. Release notes are in [CHANGELOG.md](CHANGELOG.md).
+The paths are relative to the `.csproj`; adjust them if the checkout lives elsewhere. To upgrade, check out a newer tag and rebuild. Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
