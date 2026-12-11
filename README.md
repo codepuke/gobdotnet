@@ -109,10 +109,12 @@ byte[] Gob.Encode(IDictionary<string, object?> value, GobSchema schema,
                   IReadOnlyDictionary<string, IGobCodec>? codecs = null);
 
 // Decode the first value from a byte array.
-object? Gob.Decode(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs = null);
+object? Gob.Decode(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs = null,
+                   GobStringErrors stringErrors = GobStringErrors.Strict);
 
 // Decode and cast to T. Throws InvalidCastException on type mismatch.
-T Gob.Decode<T>(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs = null);
+T Gob.Decode<T>(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs = null,
+                GobStringErrors stringErrors = GobStringErrors.Strict);
 ```
 
 ### GobEncoder
@@ -144,6 +146,7 @@ Stream-oriented, thread-safe decoder. Maintains a type registry across calls —
 // Construction
 var dec = new GobDecoder(stream);
 var dec = new GobDecoder(stream, DefaultCodecs.All);
+var dec = new GobDecoder(stream) { StringErrors = GobStringErrors.Replace };  // lossy strings
 
 // Decoding
 object? value  = dec.Decode();               // returns GobObject, long, List<object?>, etc.
@@ -159,6 +162,8 @@ while (dec.TryDecode<GobObject>(out var record))
 dec.Register<Point>("Point");                // map Go struct name → C# type
 dec.RegisterCodec("Time", TimeCodec.Instance);
 ```
+
+A Go `string` may hold any bytes, and a .NET `string` cannot. By default a string that is not valid UTF-8 throws `GobDecodeException`, whose message names the `StringErrors` setting. `GobStringErrors.Replace` decodes it with U+FFFD in place of each invalid sequence instead, which is lossy: Go's `map[string]int{"\xff": 1, "\xfe": 2}` then decodes to a single entry.
 
 A registered class gets each field by Go field name (`[GobField(Name)]` honoured), converted to the property's type: integers to any integer type they fit, `double` to `float`, `time.Duration` nanoseconds to `TimeSpan`, slices to arrays and lists, maps to dictionaries, nested structs to the property's class. Fields the class lacks are skipped, as in Go. A value that cannot be converted throws `GobDecodeException` naming the property and both types.
 
@@ -178,7 +183,7 @@ A registered class gets each field by Go field name (`[GobField(Name)]` honoured
 | `float64` | `double` | |
 | `float32` | `float` | |
 | `complex128` | `System.Numerics.Complex` | |
-| `string` | `string` | |
+| `string` | `string` | Must be valid UTF-8 unless `StringErrors` is `Replace` |
 | `[]byte` | `byte[]` | |
 | `[]T` | `List<T>` or `T[]` | Decoded as `List<object?>`; any `IEnumerable<T>` encodes |
 | `[N]T` | fixed-length array via `GobFieldType.ArrayOf` | Length not preserved in decoded value |

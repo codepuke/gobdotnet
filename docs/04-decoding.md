@@ -11,6 +11,7 @@ ones.
 ```csharp
 var dec = new GobDecoder(stream);
 var dec = new GobDecoder(stream, DefaultCodecs.All);
+var dec = new GobDecoder(stream) { StringErrors = GobStringErrors.Replace };
 
 object? value = dec.Decode();               // GobObject, long, List<object?>, …
 Point point   = dec.Decode<Point>();        // casts; InvalidCastException on mismatch
@@ -116,6 +117,22 @@ var map = (Dictionary<object, object?>)Gob.Decode(bytes)!;
 long one = (long)map[GobNil.Value]!;
 ```
 
+## Strings
+
+A Go `string` may hold any bytes, but a .NET `string` holds text. By default a string
+that is not valid UTF-8 throws `GobDecodeException`, and the message names the setting
+that changes it. Set `StringErrors` to `GobStringErrors.Replace` to decode such strings
+with U+FFFD in place of each invalid sequence instead:
+
+```csharp
+var dec = new GobDecoder(stream) { StringErrors = GobStringErrors.Replace };
+var value = Gob.Decode(bytes, stringErrors: GobStringErrors.Replace);
+```
+
+Replacing is lossy. Distinct Go strings can decode to the same .NET string, so
+Go's `map[string]int{"\xff": 1, "\xfe": 2}` decodes to one entry, `"\uFFFD"`, holding
+whichever value came last.
+
 ## Errors
 
 ```csharp
@@ -136,7 +153,8 @@ catch (InvalidCastException) { /* decoded value is not a Point */ }
 ```
 
 A stream decodes to `GobDecodeException`, never another exception type, however it is
-damaged: a count or length larger than the message, a type ID outside the `int` range
+damaged: a string that is not valid UTF-8 (unless `StringErrors` is `Replace`), a
+count or length larger than the message, a type ID outside the `int` range
 or never defined, a type defined twice, a field number past the end of the struct, a
 message length over 1 GiB, or a value nested more than 10,000 levels deep (fewer if
 the thread's stack runs short first — a `StackOverflowException` would kill the

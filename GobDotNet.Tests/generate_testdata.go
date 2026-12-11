@@ -560,6 +560,18 @@ func main() {
 		func(e *gob.Encoder) { must(e.Encode(timeline)) },
 		M{"type": "struct", "gob_type": "Timeline", "value": M{"Events": timelineJSON}})
 
+	// --- Strings that are not valid UTF-8 ---
+	// Go strings may hold any bytes. Replacing each invalid byte with U+FFFD
+	// collapses these two keys into one. The sidecar gives each key's bytes in hex.
+	genOrdered(dir, "map_invalid_utf8", inOrder("\x01\xfe\x04", "\x01\xff\x02"),
+		func(e *gob.Encoder) { must(e.Encode(map[string]int{"\xff": 1, "\xfe": 2})) },
+		M{
+			"type":      "map",
+			"key_type":  "string (hex)",
+			"elem_type": "int",
+			"value":     map[string]int{"ff": 1, "fe": 2},
+		})
+
 	// --- A nil interface map key ---
 	// Written with the nil entry first: its key is a zero name length, and its
 	// value 1 is the byte 2, just before the "a" entry's concrete type name.

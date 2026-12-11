@@ -261,6 +261,12 @@ internal sealed class GobBuffer
 
     public GobBuffer(byte[] data) => _data = data;
 
+    /// <summary>
+    /// How <see cref="ReadString"/> treats bytes that are not valid UTF-8: a Go string
+    /// may hold any bytes, and a .NET string cannot.
+    /// </summary>
+    public GobStringErrors StringErrors { get; set; } = GobStringErrors.Strict;
+
     /// <summary>Bytes left in the current message.</summary>
     public int Remaining => _data.Length - _pos;
 
@@ -336,7 +342,13 @@ internal sealed class GobBuffer
     {
         int len = ReadLength("string");
         if (len == 0) return string.Empty;
-        string s = Encoding.UTF8.GetString(_data, _pos, len);
+        var bytes = _data.AsSpan(_pos, len);
+        if (StringErrors == GobStringErrors.Strict && !System.Text.Unicode.Utf8.IsValid(bytes))
+            throw new GobDecodeException(
+                $"A gob string of {len} bytes is not valid UTF-8. Go strings may hold any bytes; to decode " +
+                $"them with U+FFFD in place of each invalid sequence, set {nameof(GobDecoder)}." +
+                $"{nameof(GobDecoder.StringErrors)} to {nameof(GobStringErrors)}.{nameof(GobStringErrors.Replace)}.");
+        string s = Encoding.UTF8.GetString(bytes);
         _pos += len;
         return s;
     }

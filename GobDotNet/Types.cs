@@ -169,6 +169,23 @@ public sealed class GobEncoded
 }
 
 /// <summary>
+/// What a <see cref="GobDecoder"/> does with a string that is not valid UTF-8. Go's
+/// <c>string</c> may hold any bytes; a .NET <see cref="string"/> holds UTF-16 text.
+/// </summary>
+public enum GobStringErrors
+{
+    /// <summary>Throw <see cref="GobDecodeException"/>. The default: nothing is lost silently.</summary>
+    Strict,
+
+    /// <summary>
+    /// Decode with U+FFFD in place of each invalid sequence, as
+    /// <see cref="System.Text.Encoding.UTF8"/> does. Lossy: distinct Go strings can
+    /// decode to the same .NET string, and map keys that do collapse into one entry.
+    /// </summary>
+    Replace,
+}
+
+/// <summary>
 /// Stands in for a nil interface used as a map key, which a
 /// <see cref="Dictionary{TKey, TValue}"/> cannot hold as <c>null</c>. Go's
 /// <c>map[any]int{nil: 1}</c> decodes to a dictionary whose key is

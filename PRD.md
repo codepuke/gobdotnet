@@ -110,7 +110,7 @@ This section is the definitive reference. See also the Go source at `encoding/go
 
 **Complex:** two floats (real then imaginary).
 
-**String / `[]byte`:** unsigned int length, then raw bytes (UTF-8 for strings).
+**String / `[]byte`:** unsigned int length, then raw bytes. A Go string may hold any bytes; the decoder rejects one that is not valid UTF-8 unless `GobDecoder.StringErrors` is `GobStringErrors.Replace`, which substitutes U+FFFD (lossily: distinct keys can collapse).
 
 ### Composite Types
 
@@ -561,6 +561,13 @@ public sealed class GobDecoder
     public GobDecoder(Stream stream, IReadOnlyDictionary<string, IGobCodec>? codecs = null);
 
     /// <summary>
+    /// What to do with a string that is not valid UTF-8: throw GobDecodeException
+    /// (Strict, the default; the message names this setting) or substitute U+FFFD
+    /// for each invalid sequence (Replace, lossy).
+    /// </summary>
+    public GobStringErrors StringErrors { get; init; }
+
+    /// <summary>
     /// Decode the next value from the stream.
     /// Thread-safe: concurrent Decode calls are serialized.
     /// Throws EndOfStreamException at end of stream (idiomatic .NET).
@@ -615,11 +622,13 @@ public static class Gob
     /// <summary>Decode first value from byte array.
     /// Throws EndOfStreamException if input is empty.</summary>
     public static object? Decode(byte[] data,
-        IReadOnlyDictionary<string, IGobCodec>? codecs = null);
+        IReadOnlyDictionary<string, IGobCodec>? codecs = null,
+        GobStringErrors stringErrors = GobStringErrors.Strict);
 
     /// <summary>Decode first value from byte array and cast to T.</summary>
     public static T Decode<T>(byte[] data,
-        IReadOnlyDictionary<string, IGobCodec>? codecs = null);
+        IReadOnlyDictionary<string, IGobCodec>? codecs = null,
+        GobStringErrors stringErrors = GobStringErrors.Strict);
 }
 ```
 

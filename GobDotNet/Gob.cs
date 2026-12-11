@@ -26,19 +26,27 @@ public static class Gob
         return ms.ToArray();
     }
 
+    /// <summary>
+    /// Decodes the first value in <paramref name="data"/>. A string that is not valid
+    /// UTF-8 throws <see cref="GobDecodeException"/> unless
+    /// <paramref name="stringErrors"/> is <see cref="GobStringErrors.Replace"/>.
+    /// </summary>
     public static object? Decode(byte[] data,
-        IReadOnlyDictionary<string, IGobCodec>? codecs = null)
+        IReadOnlyDictionary<string, IGobCodec>? codecs = null,
+        GobStringErrors stringErrors = GobStringErrors.Strict)
     {
         ArgumentNullException.ThrowIfNull(data);
-        var decoder = new GobDecoder(new MemoryStream(data), codecs);
+        var decoder = new GobDecoder(new MemoryStream(data), codecs) { StringErrors = stringErrors };
         return decoder.Decode();
     }
 
+    /// <inheritdoc cref="Decode(byte[], IReadOnlyDictionary{string, IGobCodec}?, GobStringErrors)"/>
     public static T Decode<T>(byte[] data,
-        IReadOnlyDictionary<string, IGobCodec>? codecs = null)
+        IReadOnlyDictionary<string, IGobCodec>? codecs = null,
+        GobStringErrors stringErrors = GobStringErrors.Strict)
     {
         ArgumentNullException.ThrowIfNull(data);
-        var decoder = new GobDecoder(new MemoryStream(data), codecs);
+        var decoder = new GobDecoder(new MemoryStream(data), codecs) { StringErrors = stringErrors };
         return decoder.Decode<T>();
     }
 }

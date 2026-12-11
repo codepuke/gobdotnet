@@ -57,6 +57,20 @@ public sealed class GobDecoder
     // more, and a forged count cannot allocate beyond the input, however deeply nested.
     private long _allocBudget;
 
+    /// <summary>
+    /// What to do with a string (a value, or a name in a type definition) that is not
+    /// valid UTF-8, which a Go string may be: throw <see cref="GobDecodeException"/>
+    /// (<see cref="GobStringErrors.Strict"/>, the default) or decode it with U+FFFD in
+    /// place of each invalid sequence (<see cref="GobStringErrors.Replace"/>).
+    /// </summary>
+    public GobStringErrors StringErrors
+    {
+        get => _buf.StringErrors;
+        init => _buf.StringErrors = Enum.IsDefined(value)
+            ? value
+            : throw new ArgumentOutOfRangeException(nameof(value), value, "Unknown GobStringErrors value.");
+    }
+
     public GobDecoder(Stream stream, IReadOnlyDictionary<string, IGobCodec>? codecs = null)
     {
         ArgumentNullException.ThrowIfNull(stream);

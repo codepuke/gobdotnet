@@ -1,0 +1,9 @@
+{
+  "elem_type": "int",
+  "key_type": "string (hex)",
+  "type": "map",
+  "value": {
+    "fe": 2,
+    "ff": 1
+  }
+}
