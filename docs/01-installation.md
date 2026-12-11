@@ -4,17 +4,35 @@ title: Installation
 
 # Installation
 
-gobdotnet is not yet published to NuGet. Add it to your solution as a project
-reference:
+gobdotnet is not published to NuGet, and no package is planned for now. Add it to
+your solution as source, checked out at a release tag, and reference its projects.
+As a git submodule:
+
+```sh
+git submodule add https://github.com/codepuke/gobdotnet.git external/gobdotnet
+git -C external/gobdotnet checkout v0.1.0
+```
+
+or as a plain clone:
+
+```sh
+git clone --branch v0.1.0 --depth 1 https://github.com/codepuke/gobdotnet.git external/gobdotnet
+```
+
+Then reference the library, and the source generator as an analyzer, from your
+`.csproj`:
 
 ```xml
 <ItemGroup>
-  <ProjectReference Include="../gobdotnet/GobDotNet/GobDotNet.csproj" />
+  <ProjectReference Include="external/gobdotnet/GobDotNet/GobDotNet.csproj" />
   <!-- Optional: source generator for AOT support and compile-time validation -->
-  <ProjectReference Include="../gobdotnet/GobDotNet.SourceGenerators/GobDotNet.SourceGenerators.csproj"
+  <ProjectReference Include="external/gobdotnet/GobDotNet.SourceGenerators/GobDotNet.SourceGenerators.csproj"
                     OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
 </ItemGroup>
 ```
+
+The paths are relative to your `.csproj`; adjust them if the checkout lives elsewhere.
+To upgrade, check out a newer tag and rebuild. Release notes are in `CHANGELOG.md`.
 
 The second reference is optional but recommended. Without it, `[GobStruct]` classes
 still work through a reflection fallback; with it, schemas are computed at compile
@@ -58,6 +76,8 @@ directly when you need to write or read more than one value over a single stream
 byte[] Gob.Encode<T>(T value, IReadOnlyDictionary<string, IGobCodec>? codecs = null);
 byte[] Gob.Encode(IDictionary<string, object?> value, GobSchema schema,
                   IReadOnlyDictionary<string, IGobCodec>? codecs = null);
-object? Gob.Decode(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs = null);
-T Gob.Decode<T>(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs = null);
+object? Gob.Decode(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs = null,
+                   GobStringErrors stringErrors = GobStringErrors.Strict);
+T Gob.Decode<T>(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs = null,
+                GobStringErrors stringErrors = GobStringErrors.Strict);
 ```
