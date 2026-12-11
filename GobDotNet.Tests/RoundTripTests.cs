@@ -449,6 +449,52 @@ public class RoundTripTests
         Assert.Equal(2L, LeafX(values[1]["I"]));
     }
 
+    // ── Recursive types ───────────────────────────────────────────────────────
+
+    private static List<long> NodeValues(object? node)
+    {
+        var vals = new List<long>();
+        for (var n = node as GobObject; n != null; n = n["Next"] as GobObject)
+            vals.Add((long)n["Val"]!);
+        return vals;
+    }
+
+    [Fact]
+    public void RoundTrip_RecursiveType_DecodedFromGoAndReencoded()
+    {
+        // A decoded Node's schema refers to itself; encoding it once recursed forever
+        // allocating type IDs, a fatal stack overflow.
+        var node = Gob.Decode<GobObject>(File.ReadAllBytes(
+            Path.Combine(AppContext.BaseDirectory, "testdata", "recursive_type.gob")));
+
+        var again = Gob.Decode<GobObject>(Gob.Encode<object>(node));
+
+        Assert.Equal(new long[] { 1, 2, 3 }, NodeValues(again));
+        Assert.Same(again.Schema, Assert.IsType<StructType>(again.Schema.Fields[1].Type).Schema);
+    }
+
+    [Fact]
+    public void Encode_DeepNesting_OnASmallStack_IsRejectedNotFatal()
+    {
+        var fields = new List<(string, GobFieldType)>();
+        var schema = new GobSchema("Node", fields);
+        fields.Add(("Val", GobFieldType.Int));
+        fields.Add(("Next", GobFieldType.StructOf(schema)));
+        GobObject? list = null;
+        for (int i = 0; i < 100_000; i++)
+            list = new GobObject("Node", schema, [new("Val", (long)i), new("Next", list)]);
+
+        Exception? caught = null;
+        var thread = new Thread(() =>
+        {
+            try { Gob.Encode<object>(list!); }
+            catch (Exception ex) { caught = ex; }
+        }, 256 * 1024);
+        thread.Start();
+        thread.Join();
+        Assert.IsType<GobEncodeException>(caught);
+    }
+
     // ── GobDecoder custom codec (constructor path) ─────────────────────────────
 
     [Fact]

@@ -430,4 +430,19 @@ public class GoVerifyTests
         Assert.Equal("in", outer.GetProperty("Tail").GetString());
         Assert.Equal("after", w.GetProperty("After").GetString());
     }
+
+    [SkippableFact]
+    public void GoVerify_RecursiveType_DecodedAndReencoded()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        var node = Gob.Decode<GobObject>(File.ReadAllBytes(
+            Path.Combine(AppContext.BaseDirectory, "testdata", "recursive_type.gob")));
+
+        var value = RunGoVerify("recursive_type", Gob.Encode<object>(node));
+        var vals = new List<long>();
+        for (var n = value; n.ValueKind != JsonValueKind.Null; n = n.GetProperty("Next"))
+            vals.Add(n.GetProperty("Val").GetInt64());
+        Assert.Equal(new long[] { 1, 2, 3 }, vals);
+    }
 }

@@ -94,6 +94,12 @@ type Wrapper struct {
 	After string
 }
 
+// Node is self-referential: its wire definition names its own type ID.
+type Node struct {
+	Val  int
+	Next *Node
+}
+
 // --- Result type ---
 
 type result struct {
@@ -342,6 +348,14 @@ func run(testName string, data []byte) {
 			out = append(out, tagged(reflect.ValueOf(v)))
 		}
 		writeOK(out)
+
+	case "recursive_type":
+		v, err := decode[Node](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(tagged(reflect.ValueOf(v)))
 
 	case "wrapper":
 		v, err := decode[Wrapper](data)

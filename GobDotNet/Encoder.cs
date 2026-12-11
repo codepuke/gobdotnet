@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 namespace GobDotNet;
 
@@ -10,6 +11,7 @@ public sealed class GobEncoder
 {
     private readonly GobWriter _writer;
     private readonly Dictionary<string, int> _schemaRegistry = new();
+    private readonly HashSet<string> _structsInProgress = new(); // struct definitions being built
     private readonly Dictionary<CollectionKey, int> _collectionRegistry = new();
     private readonly Dictionary<string, int> _marshalerRegistry = new();
     private readonly Dictionary<string, (string GoName, GobSchema Schema)> _interfaceRegistry = new();
@@ -62,6 +64,15 @@ public sealed class GobEncoder
     {
         _defTarget = null;
         _sink = _writer;
+        _structsInProgress.Clear();
+    }
+
+    // Encoding recurses once per level of the value; a StackOverflowException cannot
+    // be caught, so refuse a value nested too deeply for this thread's stack.
+    private static void EnsureStack()
+    {
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            throw new GobEncodeException("Value is nested too deeply to encode on this thread's stack.");
     }
 
     public void Register(string goName, GobSchema schema)
@@ -196,6 +207,7 @@ public sealed class GobEncoder
 
     private void EncodeStructPayload(GobSchema schema, Func<string, object?> getField, GobWriter writer)
     {
+        EnsureStack();
         int prevFieldIndex = -1;
         for (int i = 0; i < schema.Fields.Count; i++)
         {
@@ -277,6 +289,7 @@ public sealed class GobEncoder
 
     private void EncodeSliceElements(GobFieldType elemType, object? value, GobWriter writer)
     {
+        EnsureStack();
         var items = ToObjectList(value);
         writer.WriteUInt((ulong)items.Count);
         foreach (var item in items)
@@ -285,6 +298,7 @@ public sealed class GobEncoder
 
     private void EncodeArrayElements(GobFieldType elemType, object? value, GobWriter writer)
     {
+        EnsureStack();
         var items = ToObjectList(value);
         writer.WriteUInt((ulong)items.Count);
         foreach (var item in items)
@@ -293,6 +307,7 @@ public sealed class GobEncoder
 
     private void EncodeMapElements(MapType m, object? value, GobWriter writer)
     {
+        EnsureStack();
         if (value is not IDictionary dict) { writer.WriteUInt(0); return; }
         writer.WriteUInt((ulong)dict.Count);
         foreach (DictionaryEntry entry in dict)
@@ -355,7 +370,7 @@ public sealed class GobEncoder
 
         writer.WriteInt(typeId);
 
-        using var data = new MemoryStream();
+        var data = new MemoryStream();
         var savedSink = _sink;
         _sink = writer;
         EncodeStructPayload(schema, MakeFieldGetter(value), new GobWriter(data)); // structs need no singleton wrapper
@@ -382,11 +397,26 @@ public sealed class GobEncoder
     {
         if (_schemaRegistry.TryGetValue(schema.Name, out int existing)) return existing;
 
+        if (!_structsInProgress.Add(schema.Name))
+        {
+            // A field leads back to this struct, as in Go's type Node struct { Next *Node }
+            // (a decoded GobObject's schema refers to itself). Allocate its ID now so the
+            // field can name it; the definition follows once every field type is known,
+            // still ahead of any value. Non-recursive types keep children-first IDs.
+            int reserved = _nextId++;
+            _schemaRegistry[schema.Name] = reserved;
+            return reserved;
+        }
+
         // Allocate field type IDs first (dependency ordering).
         var fieldIds = schema.Fields.Select(f => GetOrAllocateTypeId(f.Type)).ToList();
+        _structsInProgress.Remove(schema.Name);
 
-        int typeId = _nextId++;
-        _schemaRegistry[schema.Name] = typeId;
+        if (!_schemaRegistry.TryGetValue(schema.Name, out int typeId))
+        {
+            typeId = _nextId++;
+            _schemaRegistry[schema.Name] = typeId;
+        }
 
         var wireFields = schema.Fields.Select((f, i) => new FieldWireType(f.Name, fieldIds[i])).ToList();
         var wt = new WireType(StructT: new StructWireType(new CommonType(schema.Name, typeId), wireFields));
