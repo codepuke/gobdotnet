@@ -64,9 +64,16 @@ byte[] encoded = Gob.Encode(new Point { X = 1, Y = 2 });
 // Round-trip a payload containing time.Time and uuid.UUID.
 var evt = Gob.Decode<GobObject>(File.ReadAllBytes("event.gob"), DefaultCodecs.All);
 // evt["CreatedAt"] is a DateTimeOffset; evt["Id"] is a Guid
+
+[GobStruct("Point")]          // the Go type name on the wire
+public partial class Point
+{
+    public long X { get; set; }
+    public long Y { get; set; }
+}
 ```
 
-`Point` here is a `[GobStruct]` class — see [Schemas](schemas) for how to declare one.
+`Point` is a `[GobStruct]` class; [Schemas](02-schemas.md) covers declaring one.
 
 ## Convenience API
 

@@ -43,11 +43,11 @@ value or to a `GobEncoded`.
 then decodes to a new `T`:
 
 ```csharp
-public class Point { public long X { get; set; } public int Y { get; set; } }
-
 var dec = new GobDecoder(stream);
 dec.Register<Point>("Point");
 Point p = dec.Decode<Point>();
+
+public class Point { public long X { get; set; } public int Y { get; set; } }
 ```
 
 Fields are matched to properties by Go field name, honouring `[GobField(Name = ...)]`.

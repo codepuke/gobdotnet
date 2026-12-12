@@ -77,15 +77,15 @@ instead: a registered class's `DateTimeOffset` property (or `DateTimeOffset?`, o
 `Decode<DateTimeOffset>()` at the top level.
 
 ```csharp
+var decoder = new GobDecoder(stream, DefaultCodecs.All);
+decoder.Register<Stamps>("Stamps");
+Stamps stamps = decoder.Decode<Stamps>();
+
 public class Stamps
 {
     public DateTimeOffset? Ptr { get; set; }                  // Go: Ptr *time.Time
     public Dictionary<string, DateTimeOffset> ByName { get; set; } = [];
 }
-
-var decoder = new GobDecoder(stream, DefaultCodecs.All);
-decoder.Register<Stamps>("Stamps");
-Stamps stamps = decoder.Decode<Stamps>();
 ```
 
 The codec must match the property's type exactly: an `object` property keeps the

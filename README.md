@@ -49,13 +49,6 @@ Console.WriteLine($"X={point["X"]}, Y={point["Y"]}");
 
 // ── Encode a struct and send it to a Go service ───────────────────────────────
 
-[GobStruct("Point")]
-public partial class Point
-{
-    public long X { get; set; }
-    public long Y { get; set; }
-}
-
 byte[] encoded = Gob.Encode(new Point { X = 1, Y = 2 });
 
 // ── Round-trip with time.Time and uuid.UUID ───────────────────────────────────
@@ -63,6 +56,15 @@ byte[] encoded = Gob.Encode(new Point { X = 1, Y = 2 });
 byte[] withTime = File.ReadAllBytes("event.gob");
 var evt = Gob.Decode<GobObject>(withTime, DefaultCodecs.All);
 // evt["CreatedAt"] is a DateTimeOffset; evt["Id"] is a Guid
+
+// ── The struct, declared after the statements as C# requires ─────────────────
+
+[GobStruct("Point")]
+public partial class Point
+{
+    public long X { get; set; }
+    public long Y { get; set; }
+}
 ```
 
 ---
@@ -235,7 +237,7 @@ public partial class Person
     [GobField(Order = 2)]
     public long Age { get; set; }
 
-    [GobField(Name = "home_city")]    // override field name on the wire
+    [GobField(Order = 3, Name = "home_city")]  // override field name on the wire
     public string HomeCity { get; set; } = "";
 
     [GobField(Ignore = true)]         // skip this property entirely
@@ -451,39 +453,40 @@ It goes anywhere an interface value does (an interface field, an element or key 
 Implement `IGobCodec<T>` to handle any Go type that implements `GobEncoder`, `BinaryMarshaler`, or `TextMarshaler`:
 
 ```csharp
-public sealed class MyTypeCodec : IGobCodec<MyType>
-{
-    public string MarshalerType => "binary";  // "gob", "binary", or "text"
-
-    public MyType Decode(ReadOnlySpan<byte> data)
-    {
-        // Parse data → MyType
-        return new MyType(data);
-    }
-
-    public byte[] Encode(MyType value)
-    {
-        // Serialize value → bytes
-        return value.ToBytes();
-    }
-}
+using System.Buffers.Binary;
 
 // Pass codecs to the constructor (or to Gob.Encode / Gob.Decode):
 var codecs = new Dictionary<string, IGobCodec>
 {
-    ["MyType"] = new MyTypeCodec(),
-    ["Time"]   = TimeCodec.Instance,
+    ["Celsius"] = new CelsiusCodec(),
+    ["Time"]    = TimeCodec.Instance,
 };
 var dec = new GobDecoder(stream, codecs);
 
 // Or register one after construction:
 var enc = new GobEncoder(output);
-enc.RegisterCodec("MyType", new MyTypeCodec());
+enc.RegisterCodec("Celsius", new CelsiusCodec());
+
+// Go: type Celsius float64, a BinaryMarshaler that writes 8 big-endian IEEE 754 bytes.
+public sealed class CelsiusCodec : IGobCodec<double>
+{
+    public string MarshalerType => "binary";  // "gob", "binary", or "text"
+
+    public double Decode(ReadOnlySpan<byte> data) =>
+        BinaryPrimitives.ReadDoubleBigEndian(data);
+
+    public byte[] Encode(double value)
+    {
+        var buf = new byte[8];
+        BinaryPrimitives.WriteDoubleBigEndian(buf, value);
+        return buf;
+    }
+}
 ```
 
 > **Note:** Both routes work the same way, for encoding and decoding: `IGobCodec<T>` supplies the boxed `DecodeObject`, `EncodeObject` and `ValueType` members the encoder and decoder call.
 >
-> On the encode side, describe the field as `GobFieldType.Marshaler("MyType", "binary")` in a `GobSchema` so the encoder knows to route the value through the codec.
+> On the encode side, describe the field as `GobFieldType.Marshaler("Celsius", "binary")` in a `GobSchema` so the encoder knows to route the value through the codec.
 >
 > A codec decodes only values of its `MarshalerType`: a value with the same name but another kind decodes as `GobEncoded`.
 >

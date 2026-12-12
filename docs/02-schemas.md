@@ -28,7 +28,7 @@ public partial class Person
     [GobField(Order = 2)]
     public long Age { get; set; }
 
-    [GobField(Name = "home_city")]    // override the field name on the wire
+    [GobField(Order = 3, Name = "home_city")]  // override the field name on the wire
     public string HomeCity { get; set; } = "";
 
     [GobField(Ignore = true)]         // skip this property entirely
@@ -60,14 +60,14 @@ A `[GobStruct]` class may hold a property of its own type, or lead back to itsel
 through other classes. Go's `type Node struct { Val int; Next *Node }` becomes:
 
 ```csharp
+byte[] list = Gob.Encode(new Node { Val = 1, Next = new Node { Val = 2 } });
+
 [GobStruct("Node")]
 public partial class Node
 {
     public long Val { get; set; }
     public Node? Next { get; set; }   // null is Go's nil pointer, and is omitted
 }
-
-byte[] list = Gob.Encode(new Node { Val = 1, Next = new Node { Val = 2 } });
 ```
 
 The schema refers to itself: the `Next` field's type is a struct whose schema is
