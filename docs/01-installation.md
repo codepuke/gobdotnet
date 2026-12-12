@@ -80,7 +80,7 @@ public partial class Point
 ## Convenience API
 
 `Gob.Encode` and `Gob.Decode` create a fresh encoder or decoder per call, so they are
-inherently thread-safe. Reach for [`GobEncoder`](encoding) / [`GobDecoder`](decoding)
+inherently thread-safe. Reach for [`GobEncoder`](03-encoding.md) / [`GobDecoder`](04-decoding.md)
 directly when you need to write or read more than one value over a single stream.
 
 ```csharp

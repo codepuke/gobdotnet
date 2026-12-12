@@ -63,7 +63,7 @@ the whole point. These are the details that most often surprise people.
   | gobdotnet | 10,000 | no, a constant | the thread's stack: about 1 KiB per level |
 
   Past the stack, gobdotnet throws `GobDecodeException`; decode on a thread with a
-  16 MiB stack to reach its limit. See [Decoding](decoding).
+  16 MiB stack to reach its limit. See [Decoding](04-decoding.md#deeply-nested-values).
 - **The zero-value budget.** Go omits zero fields, so a struct value with thousands
   of fields can take one byte, and each field still decodes to its zero value. A
   decoder fills in at most 1,048,576 struct fields plus 64 per byte of message body,
@@ -74,7 +74,7 @@ the whole point. These are the details that most often surprise people.
   [Limits](04-decoding.md#limits).
 - **Map keys use .NET equality.** Go keys that are distinct in Go but equal in .NET,
   such as `int(1)` and `int64(1)` in a `map[any]V`, or several NaN keys, decode to one
-  entry. See [Decoding](decoding).
+  entry. See [Decoding](04-decoding.md#maps).
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model
   them.
 - **No `BigInteger`.** Throws `GobEncodeException` at schema derivation — fail loud,
@@ -87,11 +87,11 @@ the whole point. These are the details that most often surprise people.
   nanoseconds are truncated on decode.
 - **`time.Time` values `DateTimeOffset` cannot hold** (years outside 1 to 9999,
   offsets beyond ±14 hours or not in whole minutes) decode as `GobEncoded`, which
-  re-encodes unchanged. See [Codecs](codecs).
+  re-encodes unchanged. See [Codecs](05-codecs.md#built-in-codecs).
 - **Zone name loss.** Go's IANA zone name does not survive a round-trip through
   `DateTimeOffset`.
 - **Semantic types are encoder-side only.** The decoder returns the underlying wire
-  primitive; converting back is the caller's job. See [Schemas](schemas).
+  primitive; converting back is the caller's job. See [Schemas](02-schemas.md#semantic-types).
 
 ## Performance
 

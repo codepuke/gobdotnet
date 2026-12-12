@@ -1,8 +1,8 @@
 # gobdotnet
 
-A pure C# encoder and decoder for Go's [`encoding/gob`](https://pkg.go.dev/encoding/gob) binary serialization format. Sister library to [pygob](https://github.com/codepuke/pygob).
+A pure C# encoder and decoder for Go's [`encoding/gob`](https://pkg.go.dev/encoding/gob) binary serialization format. Sister library to [pygob](https://github.com/codepuke/pygob) (Python) and [gobts](https://github.com/codepuke/gobts) (TypeScript).
 
-Any byte stream produced by Go's encoder decodes correctly in C#. Any byte stream produced by gobdotnet decodes correctly in Go.
+A stream Go's encoder writes decodes in C#, and a stream gobdotnet writes decodes in Go, within the limits stated in [Decoding](docs/04-decoding.md#limits) and [Limitations](#limitations). To look inside a gob stream without its types, use [gobspect](https://github.com/codepuke/gobspect) and its `gq` command line tool.
 
 **Targets:** .NET 10, no external runtime dependencies. Encoding and decoding `GobObject` values with explicit schemas does not read properties by reflection; `[GobStruct]` classes are read and filled by reflection (see [Source Generator](#source-generator)).
 
