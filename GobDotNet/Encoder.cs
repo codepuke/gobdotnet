@@ -35,7 +35,12 @@ public sealed class GobEncoder
         ArgumentNullException.ThrowIfNull(stream);
         _writer = new GobWriter(stream);
         _sink = _writer;
-        _codecs = codecs != null ? new Dictionary<string, IGobCodec>(codecs) : [];
+        _codecs = [];
+        if (codecs != null)
+        {
+            foreach (var (typeName, codec) in codecs)
+                _codecs[typeName] = MarshalerKinds.CheckCodec(codec, nameof(codecs));
+        }
     }
 
     public void Encode<T>(T value)
@@ -84,23 +89,15 @@ public sealed class GobEncoder
         lock (_lock) _interfaceRegistry[goName] = (goName, schema);
     }
 
+    /// <summary>
+    /// Encodes values of the Go marshaler type named <paramref name="typeName"/> on the
+    /// wire with <paramref name="codec"/>, as a codec passed to the constructor does.
+    /// </summary>
     public void RegisterCodec<T>(string typeName, IGobCodec<T> codec)
     {
         ArgumentNullException.ThrowIfNull(typeName);
-        ArgumentNullException.ThrowIfNull(codec);
-        // Wrap codecs that don't implement the internal ICodecObjectEncoder so a
-        // codec defined outside this assembly can encode, mirroring the decoder's
-        // RegisterCodec wrapping.
-        lock (_lock)
-            _codecs[typeName] = codec is ICodecObjectEncoder
-                ? codec
-                : new CodecEncoderAdapter<T>(codec);
-    }
-
-    private sealed class CodecEncoderAdapter<T>(IGobCodec<T> inner) : IGobCodec, ICodecObjectEncoder
-    {
-        public string MarshalerType => inner.MarshalerType;
-        public byte[] EncodeObject(object value) => inner.Encode((T)value);
+        MarshalerKinds.CheckCodec(codec, nameof(codec));
+        lock (_lock) _codecs[typeName] = codec;
     }
 
     // ── Top-level dispatch ────────────────────────────────────────────────────
@@ -230,10 +227,25 @@ public sealed class GobEncoder
                     $"'{mf.GoTypeName}', of kind \"{mf.MarshalerKind}\".");
             return encoded.Data;
         }
-        if (!_codecs.TryGetValue(mf.GoTypeName, out var codec) || codec is not ICodecObjectEncoder enc)
+        if (!_codecs.TryGetValue(mf.GoTypeName, out var codec))
             throw new GobEncodeException($"No encoder codec registered for marshaler type '{mf.GoTypeName}'. " +
-                $"Pass {nameof(DefaultCodecs)}.{nameof(DefaultCodecs.All)} to the encoder constructor.");
-        return enc.EncodeObject(value!);
+                $"Pass one to the encoder, such as {nameof(DefaultCodecs)}.{nameof(DefaultCodecs.All)} for Time and UUID.");
+        if (codec.MarshalerType != mf.MarshalerKind)
+            throw new GobEncodeException(
+                $"The codec registered for '{mf.GoTypeName}' writes kind \"{codec.MarshalerType}\", but the " +
+                $"field's marshaler type is of kind \"{mf.MarshalerKind}\".");
+        if (!codec.ValueType.IsInstanceOfType(value))
+            throw new GobEncodeException(
+                $"The codec registered for '{mf.GoTypeName}' encodes {codec.ValueType.Name}, not " +
+                $"{value?.GetType().Name ?? "null"}.");
+        try
+        {
+            return codec.EncodeObject(value!);
+        }
+        catch (Exception ex) when (ex is not GobException and not OutOfMemoryException)
+        {
+            throw new GobEncodeException($"Codec for '{mf.GoTypeName}' could not encode the value: {ex.Message}", ex);
+        }
     }
 
     // ── Struct encoding ───────────────────────────────────────────────────────

@@ -661,16 +661,36 @@ public static class Gob
 ```csharp
 public interface IGobCodec
 {
-    /// <summary>"gob", "binary", or "text" — matches Go's marshaler interface.</summary>
+    /// <summary>"gob", "binary", or "text": matches Go's marshaler interface.</summary>
     string MarshalerType { get; }
+
+    /// <summary>The .NET type the codec decodes to and encodes from.</summary>
+    Type ValueType { get; }
+
+    /// <summary>Decode boxed; null means a well-formed value ValueType cannot hold,
+    /// which the decoder returns as the GobEncoded Go sent.</summary>
+    object? DecodeObject(ReadOnlySpan<byte> data);
+
+    byte[] EncodeObject(object value);
 }
 
 public interface IGobCodec<T> : IGobCodec
 {
     T Decode(ReadOnlySpan<byte> data);
     byte[] Encode(T value);
+
+    // Default implementations of the boxed members:
+    Type IGobCodec.ValueType => typeof(T);
+    object? IGobCodec.DecodeObject(ReadOnlySpan<byte> data) => Decode(data);
+    byte[] IGobCodec.EncodeObject(object value) => Encode((T)value);
 }
 ```
+
+The encoder and decoder call only the boxed members, so a codec works the same
+whether it is passed to a constructor (or `Gob.Encode`/`Gob.Decode`) or registered
+with `RegisterCodec`. `ValueType` also lets the decoder pick a codec by destination
+type (see `Register<T>`). A codec's `MarshalerType` must be one of the three kinds;
+any other is an `ArgumentException` at registration.
 
 `ReadOnlySpan<byte>` on decode avoids copies. Encode returns `byte[]` to match the wire format where the codec's output becomes a length-prefixed blob.
 

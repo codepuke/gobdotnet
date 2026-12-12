@@ -301,6 +301,20 @@ internal static class MarshalerKinds
     public const string Text = "text";
 
     public static bool IsValid(string kind) => kind is Gob or Binary or Text;
+
+    /// <summary>Checks a codec handed to an encoder or decoder, and returns it.</summary>
+    public static IGobCodec CheckCodec(IGobCodec? codec, string paramName)
+    {
+        if (codec is null)
+            throw new ArgumentNullException(paramName, "A codec cannot be null.");
+        if (!IsValid(codec.MarshalerType))
+            throw new ArgumentException(
+                $"The codec {codec.GetType().Name} has marshaler type \"{codec.MarshalerType}\"; " +
+                "it must be \"gob\", \"binary\" or \"text\".", paramName);
+        if (codec.ValueType is null)
+            throw new ArgumentException($"The codec {codec.GetType().Name} has no value type.", paramName);
+        return codec;
+    }
 }
 
 // ── GobFieldType hierarchy ────────────────────────────────────────────────────

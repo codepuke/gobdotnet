@@ -61,10 +61,8 @@ public sealed class GobDecoder
     // a deep recursion costs stack of its own.)
     private readonly HashSet<int> _typesInProgress = new();
     private readonly Dictionary<string, Type> _typeMap = new();
-    // Codec decoders by wire name, as delegates to avoid reflection on ReadOnlySpan<byte>
-    // methods, each with the marshaler kind its codec handles. A delegate returns null
-    // for a value its codec cannot represent, which then decodes as GobEncoded.
-    private readonly Dictionary<string, (string Kind, Func<byte[], object?> Decode)> _codecDecoders;
+    // Codecs by wire name. Each applies only to values of its marshaler kind.
+    private readonly Dictionary<string, IGobCodec> _codecs = new();
     private readonly object _lock = new();
 
     private int _depth;
@@ -94,11 +92,10 @@ public sealed class GobDecoder
     {
         ArgumentNullException.ThrowIfNull(stream);
         _reader = new GobReader(stream);
-        _codecDecoders = [];
         if (codecs != null)
         {
-            foreach (var kv in codecs)
-                RegisterCodecInternal(kv.Key, kv.Value);
+            foreach (var (typeName, codec) in codecs)
+                _codecs[typeName] = MarshalerKinds.CheckCodec(codec, nameof(codecs));
         }
 
         // Pre-register bootstrap types as null (null marks "known bootstrap, no WireType record").
@@ -121,16 +118,8 @@ public sealed class GobDecoder
     public void RegisterCodec<T>(string typeName, IGobCodec<T> codec)
     {
         ArgumentNullException.ThrowIfNull(typeName);
-        ArgumentNullException.ThrowIfNull(codec);
-        lock (_lock) _codecDecoders[typeName] = (codec.MarshalerType, data => codec.Decode(data));
-    }
-
-    private void RegisterCodecInternal(string typeName, IGobCodec codec)
-    {
-        if (codec is ICodecObjectDecoder objectDecoder)
-            _codecDecoders[typeName] = (codec.MarshalerType, objectDecoder.DecodeObject);
-        else
-            _codecDecoders[typeName] = (codec.MarshalerType, _ => null);
+        MarshalerKinds.CheckCodec(codec, nameof(codec));
+        lock (_lock) _codecs[typeName] = codec;
     }
 
     /// <summary>
@@ -467,12 +456,12 @@ public sealed class GobDecoder
         byte[] data = _buf.ReadBytes();
         string typeName = wt.Common.Name;
 
-        if (!_codecDecoders.TryGetValue(typeName, out var codec) || codec.Kind != kind)
+        if (!_codecs.TryGetValue(typeName, out var codec) || codec.MarshalerType != kind)
             return new GobEncoded(typeName, data, kind);
 
         try
         {
-            return codec.Decode(data) ?? new GobEncoded(typeName, data, kind);
+            return codec.DecodeObject(data) ?? new GobEncoded(typeName, data, kind);
         }
         catch (Exception ex) when (ex is not GobException and not OutOfMemoryException)
         {

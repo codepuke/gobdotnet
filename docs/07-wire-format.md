@@ -89,8 +89,6 @@ the whole point. These are the details that most often surprise people.
   `DateTimeOffset`.
 - **Semantic types are encoder-side only.** The decoder returns the underlying wire
   primitive; converting back is the caller's job. See [Schemas](schemas).
-- **Custom codecs must be registered post-construction.** A codec passed to the
-  constructor is used only if it implements internal interfaces. See [Codecs](codecs).
 
 ## Performance
 

@@ -34,7 +34,7 @@ namespace GobDotNet;
 /// <para><b>Zone name loss:</b> Go's <c>time.Time</c> can carry an IANA zone name; only the numeric
 /// offset survives the round-trip.</para>
 /// </summary>
-public sealed class TimeCodec : IGobCodec<DateTimeOffset>, ICodecObjectDecoder, ICodecObjectEncoder
+public sealed class TimeCodec : IGobCodec<DateTimeOffset>
 {
     public static readonly TimeCodec Instance = new();
 
@@ -138,6 +138,5 @@ public sealed class TimeCodec : IGobCodec<DateTimeOffset>, ICodecObjectDecoder, 
 
     // Null hands a well-formed value DateTimeOffset cannot hold back to the decoder,
     // which returns the GobEncoded Go sent.
-    object? ICodecObjectDecoder.DecodeObject(byte[] data) => TryDecode(data, out var value) ? value : null;
-    byte[] ICodecObjectEncoder.EncodeObject(object value) => Encode((DateTimeOffset)value);
+    object? IGobCodec.DecodeObject(ReadOnlySpan<byte> data) => TryDecode(data, out var value) ? value : null;
 }

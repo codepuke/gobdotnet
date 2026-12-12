@@ -67,17 +67,24 @@ Implement `IGobCodec<T>` and register it under the Go type's unqualified wire na
 interface the type implements. A codec is used only for values of that kind: a value
 of the same name but another kind decodes as `GobEncoded`.
 
-### Two rules worth knowing
+A codec works the same whether you register it with `RegisterCodec`, as the example
+does, or pass it in the `codecs` dictionary of a `GobEncoder` or `GobDecoder`
+constructor, `Gob.Encode` or `Gob.Decode`:
 
-**Register post-construction, not via the constructor.** A codec passed through the
-`codecs` constructor parameter is only consulted if it implements an interface
-internal to the library. Your own codec implements the public `IGobCodec<T>` only, so
-a constructor-passed codec is ignored and the value comes back as `GobEncoded`. Use
-`RegisterCodec<T>()` after construction, as the example above does, and both halves
-of your codec are used: `Decode` on the way in, `Encode` on the way out.
+```csharp
+var codecs = new Dictionary<string, IGobCodec> { ["Celsius"] = new CelsiusCodec() };
+byte[] data = Gob.Encode(new Dictionary<string, object?> { ["Temp"] = 21.5 }, schema, codecs);
+var reading = Gob.Decode<GobObject>(data, codecs);
+```
 
-**Encoding needs the field described as a marshaler type.** The encoder dispatches on
-the C# type, and a plain `double` encodes as an ordinary gob float. To route a value
-through your codec, name the Go type in the schema with
+`IGobCodec<T>` supplies the boxed members the encoder and decoder call:
+`ValueType` (`typeof(T)`), `DecodeObject` and `EncodeObject`. A codec whose
+`DecodeObject` returns `null` hands the value back as the `GobEncoded` Go sent, which
+is how `TimeCodec` treats a time a `DateTimeOffset` cannot hold.
+
+### Encoding needs the field described as a marshaler type
+
+The encoder dispatches on the C# type, and a plain `double` encodes as an ordinary
+gob float. To route a value through your codec, name the Go type in the schema with
 `GobFieldType.Marshaler("Celsius", "binary")`, as the example above does. The second
 argument matches the codec's `MarshalerType`.

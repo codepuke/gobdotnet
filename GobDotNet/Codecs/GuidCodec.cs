@@ -11,7 +11,7 @@ namespace GobDotNet;
 /// <c>bigEndian: true</c> (.NET 8+) for direct RFC 4122 construction, avoiding manual
 /// byte shuffling.</para>
 /// </summary>
-public sealed class GuidCodec : IGobCodec<Guid>, ICodecObjectDecoder, ICodecObjectEncoder
+public sealed class GuidCodec : IGobCodec<Guid>
 {
     public static readonly GuidCodec Instance = new();
 
@@ -32,7 +32,4 @@ public sealed class GuidCodec : IGobCodec<Guid>, ICodecObjectDecoder, ICodecObje
         value.TryWriteBytes(buf, bigEndian: true, out _);
         return buf;
     }
-
-    object? ICodecObjectDecoder.DecodeObject(byte[] data) => Decode(data);
-    byte[] ICodecObjectEncoder.EncodeObject(object value) => Encode((Guid)value);
 }

@@ -496,28 +496,83 @@ public class RoundTripTests
         Assert.Contains("maxStackSize", error.Message);
     }
 
-    // ── GobDecoder custom codec (constructor path) ─────────────────────────────
+    // ── User codecs through the constructor ───────────────────────────────────
 
     [Fact]
-    public void GobDecoder_ConstructorCodecWithoutInternalInterface_ReturnsGobEncoded()
+    public void ConstructorCodec_UserCodec_DecodesThroughGobDecode()
     {
-        // A codec passed to the constructor that doesn't implement the internal
-        // ICodecObjectDecoder interface is stored as a no-op: the typed Decode method
-        // is never called, and the value decodes as GobEncoded instead.
-        // Use RegisterCodec<T>() after construction to get typed decoding.
         var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", "scalar_uuid.gob"));
-        var codec = new SimplePassthroughCodec();
-        var decoded = Gob.Decode(bytes, new Dictionary<string, IGobCodec> { ["UUID"] = codec });
-        var gobEncoded = Assert.IsType<GobEncoded>(decoded);
-        Assert.Equal("UUID", gobEncoded.TypeName);
-        Assert.Equal(16, gobEncoded.Data.Length);
+        var decoded = Gob.Decode(bytes, new Dictionary<string, IGobCodec> { ["UUID"] = new UuidHexCodec() });
+        Assert.Equal("6ba7b8109dad11d180b400c04fd430c8", decoded);
     }
 
-    private sealed class SimplePassthroughCodec : IGobCodec<byte[]>
+    [Fact]
+    public void ConstructorCodec_UserCodec_RoundTripsThroughGobEncodeAndDecode()
+    {
+        var codecs = new Dictionary<string, IGobCodec> { ["Celsius"] = new CelsiusCodec() };
+        var schema = new GobSchema("Reading", ("Temp", GobFieldType.Marshaler("Celsius", "binary")));
+
+        byte[] bytes = Gob.Encode(new Dictionary<string, object?> { ["Temp"] = 21.5 }, schema, codecs);
+        var reading = Gob.Decode<GobObject>(bytes, codecs);
+
+        Assert.Equal(21.5, reading["Temp"]);
+    }
+
+    [Fact]
+    public void ConstructorCodec_UserCodec_RoundTripsThroughEncoderAndDecoderConstructors()
+    {
+        var codecs = new Dictionary<string, IGobCodec> { ["Celsius"] = new CelsiusCodec() };
+        var schema = new GobSchema("Reading", ("Temp", GobFieldType.Marshaler("Celsius", "binary")));
+        var stream = new MemoryStream();
+
+        new GobEncoder(stream, codecs).Encode(new Dictionary<string, object?> { ["Temp"] = -4.25 }, schema);
+        stream.Position = 0;
+        var reading = new GobDecoder(stream, codecs).Decode<GobObject>();
+
+        Assert.Equal(-4.25, reading["Temp"]);
+    }
+
+    [Fact]
+    public void UserCodec_BoxedMembers_ComeFromTheTypedOnes()
+    {
+        IGobCodec codec = new CelsiusCodec();
+        Assert.Equal(typeof(double), codec.ValueType);
+        byte[] bytes = codec.EncodeObject(21.5);
+        Assert.Equal(21.5, codec.DecodeObject(bytes));
+    }
+
+    [Fact]
+    public void Codec_ValueOfAnotherType_IsAnEncodeError()
+    {
+        var codecs = new Dictionary<string, IGobCodec> { ["Celsius"] = new CelsiusCodec() };
+        var schema = new GobSchema("Reading", ("Temp", GobFieldType.Marshaler("Celsius", "binary")));
+        var ex = Assert.Throws<GobEncodeException>(() =>
+            Gob.Encode(new Dictionary<string, object?> { ["Temp"] = "warm" }, schema, codecs));
+        Assert.Contains("encodes Double, not String", ex.Message);
+    }
+
+    [Fact]
+    public void Codec_WithAnUnknownMarshalerType_IsRejectedAtRegistration()
+    {
+        var codecs = new Dictionary<string, IGobCodec> { ["X"] = new BadKindCodec() };
+        Assert.Throws<ArgumentException>(() => new GobDecoder(new MemoryStream(), codecs));
+        Assert.Throws<ArgumentException>(() => new GobEncoder(new MemoryStream(), codecs));
+        Assert.Throws<ArgumentException>(() => new GobDecoder(new MemoryStream()).RegisterCodec("X", new BadKindCodec()));
+    }
+
+    /// <summary>Decodes a UUID to its 32 hex digits.</summary>
+    private sealed class UuidHexCodec : IGobCodec<string>
     {
         public string MarshalerType => "binary";
-        public byte[] Decode(ReadOnlySpan<byte> data) => data.ToArray();
-        public byte[] Encode(byte[] value) => value;
+        public string Decode(ReadOnlySpan<byte> data) => Convert.ToHexStringLower(data);
+        public byte[] Encode(string value) => Convert.FromHexString(value);
+    }
+
+    private sealed class BadKindCodec : IGobCodec<long>
+    {
+        public string MarshalerType => "json";
+        public long Decode(ReadOnlySpan<byte> data) => 0;
+        public byte[] Encode(long value) => [];
     }
 
     // ── GobFieldType.ArrayOf round-trip ───────────────────────────────────────

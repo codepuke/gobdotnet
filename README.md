@@ -467,7 +467,7 @@ public sealed class MyTypeCodec : IGobCodec<MyType>
     }
 }
 
-// Register at construction (apply to all values in the stream):
+// Pass codecs to the constructor (or to Gob.Encode / Gob.Decode):
 var codecs = new Dictionary<string, IGobCodec>
 {
     ["MyType"] = new MyTypeCodec(),
@@ -475,12 +475,12 @@ var codecs = new Dictionary<string, IGobCodec>
 };
 var dec = new GobDecoder(stream, codecs);
 
-// Or register post-construction (typed, works correctly):
-var dec = new GobDecoder(stream);
-dec.RegisterCodec("MyType", new MyTypeCodec());
+// Or register one after construction:
+var enc = new GobEncoder(output);
+enc.RegisterCodec("MyType", new MyTypeCodec());
 ```
 
-> **Note:** Codecs passed via the constructor dictionary use internal interfaces (`ICodecObjectDecoder` / `ICodecObjectEncoder`). If your codec implements only `IGobCodec<T>` (the public interface), use `RegisterCodec<T>()` after construction: the decoder then calls your `Decode`, and the encoder wraps the codec so your `Encode` is reachable too. Codecs registered via the constructor that don't implement the internal interfaces will return `GobEncoded` on decode and throw `GobEncodeException` on encode.
+> **Note:** Both routes work the same way, for encoding and decoding: `IGobCodec<T>` supplies the boxed `DecodeObject`, `EncodeObject` and `ValueType` members the encoder and decoder call.
 >
 > On the encode side, describe the field as `GobFieldType.Marshaler("MyType", "binary")` in a `GobSchema` so the encoder knows to route the value through the codec.
 >
@@ -629,7 +629,6 @@ Measured on Apple M3 Max, .NET 10.0.5, BenchmarkDotNet short job. Compared again
 - **`time.Time` values `DateTimeOffset` cannot hold** (years outside 1 to 9999, offsets beyond ±14 hours or not in whole minutes) decode as `GobEncoded`, which re-encodes unchanged.
 - **Zone name loss.** Go's IANA zone name does not survive a round-trip through `DateTimeOffset`.
 - **Semantic type decode is encoder-side only.** The decoder returns the underlying wire primitive (`long`, `ulong`, `double`, or `string`); callers convert back to the semantic type themselves.
-- **Custom codecs via constructor don't call `Decode`.** Pass a non-built-in codec via the `codecs` constructor parameter and the value returns as `GobEncoded`. Use `RegisterCodec<T>()` post-construction for typed decoding.
 
 ---
 
