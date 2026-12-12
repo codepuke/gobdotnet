@@ -30,23 +30,28 @@ public static class Gob
     /// Decodes the first value in <paramref name="data"/>. A string that is not valid
     /// UTF-8 throws <see cref="GobDecodeException"/> unless
     /// <paramref name="stringErrors"/> is <see cref="GobStringErrors.Replace"/>.
+    /// <paramref name="zeroValueBudget"/> is <see cref="GobDecoder.ZeroValueBudget"/>.
     /// </summary>
     public static object? Decode(byte[] data,
         IReadOnlyDictionary<string, IGobCodec>? codecs = null,
-        GobStringErrors stringErrors = GobStringErrors.Strict)
+        GobStringErrors stringErrors = GobStringErrors.Strict,
+        long zeroValueBudget = GobDecoder.DefaultZeroValueBudget)
     {
         ArgumentNullException.ThrowIfNull(data);
-        var decoder = new GobDecoder(new MemoryStream(data), codecs) { StringErrors = stringErrors };
-        return decoder.Decode();
+        return NewDecoder(data, codecs, stringErrors, zeroValueBudget).Decode();
     }
 
-    /// <inheritdoc cref="Decode(byte[], IReadOnlyDictionary{string, IGobCodec}?, GobStringErrors)"/>
+    /// <inheritdoc cref="Decode(byte[], IReadOnlyDictionary{string, IGobCodec}?, GobStringErrors, long)"/>
     public static T Decode<T>(byte[] data,
         IReadOnlyDictionary<string, IGobCodec>? codecs = null,
-        GobStringErrors stringErrors = GobStringErrors.Strict)
+        GobStringErrors stringErrors = GobStringErrors.Strict,
+        long zeroValueBudget = GobDecoder.DefaultZeroValueBudget)
     {
         ArgumentNullException.ThrowIfNull(data);
-        var decoder = new GobDecoder(new MemoryStream(data), codecs) { StringErrors = stringErrors };
-        return decoder.Decode<T>();
+        return NewDecoder(data, codecs, stringErrors, zeroValueBudget).Decode<T>();
     }
+
+    private static GobDecoder NewDecoder(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs,
+        GobStringErrors stringErrors, long zeroValueBudget) =>
+        new(new MemoryStream(data), codecs) { StringErrors = stringErrors, ZeroValueBudget = zeroValueBudget };
 }

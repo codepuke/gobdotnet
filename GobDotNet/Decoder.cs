@@ -22,17 +22,13 @@ public sealed class GobDecoder
     internal const int MaxMessageLength = 1 << 30;
 
     /// <summary>
-    /// Struct fields a decoder may fill in before it has read any input. Go omits zero
-    /// fields, so a struct value of thousands of fields can take two bytes, and every
-    /// field still becomes a slot holding its zero value. Each decoded struct value
-    /// spends its declared field count from a budget that starts here and grows by
-    /// <see cref="FieldBudgetPerByte"/> for every byte read, so the fields a stream
-    /// decodes to stay in proportion to its size.
+    /// The floor of the zero-value budget: struct field slots a decoder may fill in
+    /// before it has read any input. See <see cref="ZeroValueBudget"/>.
     /// </summary>
-    internal const long InitialFieldBudget = 1 << 20;
+    public const long ZeroValueFloor = 1 << 20;
 
-    /// <summary>How much each byte read adds to the field budget.</summary>
-    internal const long FieldBudgetPerByte = 64;
+    /// <summary>The default <see cref="ZeroValueBudget"/>: 64 slots per byte of message body.</summary>
+    public const long DefaultZeroValueBudget = 64;
 
     // encoding/gob caps an interface's concrete type name at 1024 bytes.
     private const int MaxInterfaceNameLength = 1024;
@@ -70,9 +66,10 @@ public sealed class GobDecoder
     // has read. Every element takes at least one byte, so a genuine value never needs
     // more, and a forged count cannot allocate beyond the input, however deeply nested.
     private long _allocBudget;
-    // Struct fields the decoder may still fill in, over its whole life. See
-    // InitialFieldBudget.
-    private long _fieldBudget = InitialFieldBudget;
+    // Slots per byte of message body; long.MaxValue turns the check off.
+    private readonly long _zeroValueRate = DefaultZeroValueBudget;
+    // Struct field slots the decoder may still fill in, over its whole life.
+    private long _zeroValueSlots = ZeroValueFloor;
 
     /// <summary>
     /// What to do with a string (a value, or a name in a type definition) that is not
@@ -86,6 +83,30 @@ public sealed class GobDecoder
         init => _buf.StringErrors = Enum.IsDefined(value)
             ? value
             : throw new ArgumentOutOfRangeException(nameof(value), value, "Unknown GobStringErrors value.");
+    }
+
+    /// <summary>
+    /// The zero-value budget: how many struct field slots the decoder may fill in for
+    /// each byte of message body it reads (the length prefixes do not count), on top
+    /// of a floor of <see cref="ZeroValueFloor"/> (1,048,576). Every struct value
+    /// decoded spends its declared field count, over the decoder's whole life, and a
+    /// value that would overdraw the budget throws <see cref="GobDecodeException"/>.
+    /// Go omits zero fields, so a struct value takes as little as one byte however many
+    /// fields it declares, and each field still decodes to a value; without a budget, a
+    /// small stream of wide, empty structs could decode to billions of zero values.
+    /// The default, <see cref="DefaultZeroValueBudget"/> (64), lets a stream declare up
+    /// to 1 Mi fields plus 64 per byte: Go's <c>make([]Wide300, 5156)</c>, all-zero
+    /// values of a 300-field struct, decodes, and 5,157 does not. <c>0</c> allows only
+    /// the floor, and <see cref="long.MaxValue"/> turns the check off. A negative value
+    /// is an <see cref="ArgumentOutOfRangeException"/>.
+    /// </summary>
+    public long ZeroValueBudget
+    {
+        get => _zeroValueRate;
+        init => _zeroValueRate = value >= 0
+            ? value
+            : throw new ArgumentOutOfRangeException(nameof(value), value,
+                "The zero-value budget cannot be negative: use 0 for the 1 Mi floor alone, or long.MaxValue for no limit.");
     }
 
     public GobDecoder(Stream stream, IReadOnlyDictionary<string, IGobCodec>? codecs = null)
@@ -215,8 +236,16 @@ public sealed class GobDecoder
             throw new GobDecodeException($"Gob message length {length} exceeds the {MaxMessageLength}-byte limit.");
         _buf.Load(_reader.ReadMessageBody((int)length));
         _allocBudget += (long)length;
-        _fieldBudget += FieldBudgetPerByte * (long)length;
+        EarnZeroValueBudget((long)length);
         return true;
+    }
+
+    // Saturating, so a large rate cannot wrap the budget around.
+    private void EarnZeroValueBudget(long bodyLength)
+    {
+        if (_zeroValueRate == long.MaxValue || _zeroValueRate == 0) return;
+        long earned = bodyLength > long.MaxValue / _zeroValueRate ? long.MaxValue : bodyLength * _zeroValueRate;
+        _zeroValueSlots = earned > long.MaxValue - _zeroValueSlots ? long.MaxValue : _zeroValueSlots + earned;
     }
 
     /// <summary>
@@ -351,7 +380,7 @@ public sealed class GobDecoder
 
     private object DecodeStruct(int typeId, StructWireType wt, string? goName = null)
     {
-        SpendFieldBudget(wt);
+        SpendZeroValueBudget(wt);
         var schema = SchemaFor(typeId, wt);
         var template = TemplateFor(typeId, schema);
         var fields = template.NewValue();
@@ -370,17 +399,19 @@ public sealed class GobDecoder
         return new GobObject(typeName, schema, template.Index, fields) { GoName = goName };
     }
 
-    private void SpendFieldBudget(StructWireType wt)
+    private void SpendZeroValueBudget(StructWireType wt)
     {
+        if (_zeroValueRate == long.MaxValue) return;
         int count = wt.Fields.Count;
-        if (count > _fieldBudget)
+        if (count > _zeroValueSlots)
             throw new GobDecodeException(
-                $"Gob stream holds more struct fields than its size allows: a value of the " +
-                $"{count}-field struct type \"{wt.Common.Name}\" would take the decoder past " +
-                $"{InitialFieldBudget:N0} fields plus {FieldBudgetPerByte} per byte read. Go " +
-                "omits zero fields, so each field takes no bytes, but each decodes to a value; " +
-                "a stream of wide structs that carry next to no data is malformed or hostile.");
-        _fieldBudget -= count;
+                $"Gob stream exceeds the zero-value budget: a value of the {count}-field struct type " +
+                $"\"{wt.Common.Name}\" would take the decoder past {ZeroValueFloor:N0} struct fields plus " +
+                $"{_zeroValueRate} per byte of message body. Go omits zero fields, so a struct value " +
+                "takes as little as one byte however many fields it declares, and each field still " +
+                $"decodes to a value. For a stream you trust, raise {nameof(GobDecoder)}." +
+                $"{nameof(ZeroValueBudget)} (long.MaxValue turns the check off).");
+        _zeroValueSlots -= count;
     }
 
     /// <summary>

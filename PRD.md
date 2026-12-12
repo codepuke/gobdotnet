@@ -595,6 +595,15 @@ public sealed class GobDecoder
     public GobStringErrors StringErrors { get; init; }
 
     /// <summary>
+    /// The zero-value budget: struct field slots earned per byte of message body, on
+    /// top of a 1 Mi floor (ZeroValueFloor). Every decoded struct value spends its
+    /// declared field count; overdrawing is a GobDecodeException naming this option.
+    /// Default 64 (DefaultZeroValueBudget); 0 means the floor only; long.MaxValue
+    /// skips the check; negative is an ArgumentOutOfRangeException.
+    /// </summary>
+    public long ZeroValueBudget { get; init; }
+
+    /// <summary>
     /// Decode the next value from the stream.
     /// Thread-safe: concurrent Decode calls are serialized.
     /// Throws EndOfStreamException at end of stream (idiomatic .NET).
@@ -650,12 +659,14 @@ public static class Gob
     /// Throws EndOfStreamException if input is empty.</summary>
     public static object? Decode(byte[] data,
         IReadOnlyDictionary<string, IGobCodec>? codecs = null,
-        GobStringErrors stringErrors = GobStringErrors.Strict);
+        GobStringErrors stringErrors = GobStringErrors.Strict,
+        long zeroValueBudget = GobDecoder.DefaultZeroValueBudget);
 
     /// <summary>Decode first value from byte array and cast to T.</summary>
     public static T Decode<T>(byte[] data,
         IReadOnlyDictionary<string, IGobCodec>? codecs = null,
-        GobStringErrors stringErrors = GobStringErrors.Strict);
+        GobStringErrors stringErrors = GobStringErrors.Strict,
+        long zeroValueBudget = GobDecoder.DefaultZeroValueBudget);
 }
 ```
 
@@ -968,7 +979,7 @@ data. End of stream before the first byte of a message is `EndOfStreamException`
 (`TryDecode` returns false); end of stream anywhere else, including after type
 definitions but before their value, is a `GobDecodeException`.
 
-**Limits.** None of these are configurable.
+**Limits.** Only the zero-value budget's rate is configurable (`ZeroValueBudget`).
 
 | Limit | Value | Go |
 |---|---|---|
@@ -977,15 +988,22 @@ definitions but before their value, is a `GobDecodeException`.
 | Interface name | 1024 bytes | 1024 |
 | Type IDs | must fit in `int` | `int32` |
 | Element counts | must fit in the message; pre-allocation capped by a budget of one element per message byte | "length exceeds input size" |
-| Struct fields decoded | 1 Mi (1,048,576) plus 64 per byte read, over the decoder's life (`InitialFieldBudget`, `FieldBudgetPerByte`) | none |
+| Zero-value budget (struct fields decoded) | 1 Mi (1,048,576) plus 64 per byte of message body, over the decoder's life (`ZeroValueFloor`, `ZeroValueBudget`) | none |
 
 Go omits zero fields, so a value of a 50,000-field struct can take two bytes, yet the
 decoder fills in all 50,000 zero values (Go's own decoder writes into a struct the
 caller allocated, so it does no such work). Every decoded struct value, nested ones
 included, spends its declared field count from one budget per decoder; every message
-read, type definitions included, adds 64 per byte. Past the budget, decoding throws
-`GobDecodeException`. A legitimate stream needs about one byte for every 64 fields:
-20,000 values of a 300-field struct with three fields set decode well within it. Each
+read, type definitions included, adds 64 per byte of its body (the length prefix
+does not count). Past the budget, decoding throws `GobDecodeException` naming
+`ZeroValueBudget`. A stream needs about one byte for every 64 fields: 20,000 values
+of a 300-field struct with three fields set decode well within it, but all-zero
+values do not pay their way. The threshold is shared with pygob and gobts:
+`make([]Wide300, 5156)`, all zero, decodes and 5,157 elements do not (fixtures
+`zero_value_budget_fits` and `zero_value_budget_exceeds`; the arithmetic is in the
+generator's `genWide300`). `ZeroValueBudget = 0` leaves the floor alone, and
+`long.MaxValue` skips the check rather than doing arithmetic that would overflow;
+other large rates saturate. Each
 struct type's zero value is built once (its boxed zeros and one shared name→position
 map), and each decoded value copies it.
 

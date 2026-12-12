@@ -64,12 +64,14 @@ the whole point. These are the details that most often surprise people.
 
   Past the stack, gobdotnet throws `GobDecodeException`; decode on a thread with a
   16 MiB stack to reach its limit. See [Decoding](decoding).
-- **Struct fields in proportion to input.** Go omits zero fields, so a struct value
-  with thousands of fields can take two bytes, and each field still decodes to its
-  zero value. A decoder fills in at most 1,048,576 struct fields plus 64 per byte it
-  reads, over its whole life; past that it throws `GobDecodeException`. Real data
-  stays far inside this: even a stream of 300-field structs with only three fields
-  set has room to spare.
+- **The zero-value budget.** Go omits zero fields, so a struct value with thousands
+  of fields can take one byte, and each field still decodes to its zero value. A
+  decoder fills in at most 1,048,576 struct fields plus 64 per byte of message body,
+  over its whole life; past that it throws `GobDecodeException`. Values that set even
+  a few fields pay their way, but all-zero values of a wide struct do not: Go's
+  `make([]Wide300, 5156)` of a 300-field struct decodes and 5,157 elements do not.
+  `ZeroValueBudget` changes the rate, or turns the check off. See
+  [Limits](04-decoding.md#limits).
 - **Map keys use .NET equality.** Go keys that are distinct in Go but equal in .NET,
   such as `int(1)` and `int64(1)` in a `map[any]V`, or several NaN keys, decode to one
   entry. See [Decoding](decoding).

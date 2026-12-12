@@ -12,6 +12,7 @@ ones.
 var dec = new GobDecoder(stream);
 var dec = new GobDecoder(stream, DefaultCodecs.All);
 var dec = new GobDecoder(stream) { StringErrors = GobStringErrors.Replace };
+var dec = new GobDecoder(stream) { ZeroValueBudget = 1024 };
 
 object? value = dec.Decode();               // GobObject, long, List<object?>, …
 Point point   = dec.Decode<Point>();        // casts; InvalidCastException on mismatch
@@ -161,13 +162,58 @@ catch (InvalidCastException) { /* decoded value is not a Point */ }
 A stream decodes to `GobDecodeException`, never another exception type, however it is
 damaged: a string that is not valid UTF-8 (unless `StringErrors` is `Replace`), a
 count or length larger than the message, a type ID outside the `int` range or never
-defined, a type defined twice, a field number past the end of the struct, a message
-length over 1 GiB, more struct fields than 1,048,576 plus 64 per byte the decoder has
-read (Go omits zero fields, so each field of a wide, empty struct costs no input but
-still decodes to a value), or a value nested more than 10,000 levels deep (fewer if
-the thread's stack runs short first — a `StackOverflowException` would kill the
-process). Counts never drive an allocation on their own, so a forged length costs no
-more memory than the message that carries it.
+defined, a type defined twice, a field number past the end of the struct, or any of
+the limits below. Counts never drive an allocation on their own, so a forged length
+costs no more memory than the message that carries it.
+
+## Limits
+
+| Limit | gobdotnet | Option |
+|---|---|---|
+| Message size | A body of 1 GiB or more is refused. Go's own cap is 8 GiB on 64-bit platforms (1 GiB on 32-bit). | none |
+| Nesting depth | 10,000 levels, and the thread's stack, about 1 KiB per level, which binds first on a small stack | none |
+| Zero-value budget | 1 Mi (1,048,576) struct field slots, plus 64 per byte of message body | `ZeroValueBudget` |
+| Interface type name | 1,024 bytes, as in Go | none |
+| Type IDs | Go's `int32` range; a stream defines its own types from 64 up, as Go does | none |
+| Counts and lengths | Checked against the bytes present, never allocated ahead | none |
+| Strings | Valid UTF-8 | `StringErrors` (see [Strings](#strings)) |
+
+`GobDecoder` takes every option as an init property, and `Gob.Decode` as a parameter.
+Every limit throws `GobDecodeException`. The [wire format notes](07-wire-format.md)
+compare the nesting limits of the three ports.
+
+### The zero-value budget
+
+A struct value holds a value for every field its type declares, sent or not, as in
+Go, and those zeros cost work and memory that the stream does not pay for in bytes:
+Go omits zero fields, so a stream could define a struct of 50,000 fields once and
+then send thousands of two-byte values that set none of them. So each `GobDecoder`
+keeps a zero-value budget of struct field slots. It starts at 1 Mi (1,048,576), every
+message read adds 64 slots per byte of its body (the length prefix does not count),
+and every struct value decoded spends its declared field count. A stream that
+overdraws it throws `GobDecodeException`, whose message names `ZeroValueBudget`.
+
+The rule, then: the struct values in a stream may declare, between them, 1 Mi fields
+plus 64 for every byte of the stream. A struct value that takes at least one byte per
+64 declared fields pays for itself; only values that are almost entirely zero draw on
+the 1 Mi. For example, Go's `make([]Wide300, n)`, a slice of all-zero values of a
+300-field struct, costs one byte per element: with `n` = 5,156 (a 7.6 KB stream) it
+decodes, and with 5,157 it is refused. pygob and gobts draw the line at the same
+element. A `Wide300` with two small fields set takes at least five bytes, which earn
+320 slots, so a slice of those decodes at any length.
+
+`ZeroValueBudget` sets the slots earned per byte. Raise it for data you trust to be
+sparse, set it to `0` to allow only the 1 Mi, or set it to `long.MaxValue` to turn
+the check off:
+
+```csharp
+var dec = new GobDecoder(stream) { ZeroValueBudget = 1024 };
+object? value = Gob.Decode(bytes, zeroValueBudget: long.MaxValue);
+```
+
+A negative value throws `ArgumentOutOfRangeException`. Each slot is an 8-byte
+reference, so at the default rate a stream can make the decoder hold about 512 bytes
+for each byte it sends: linear in the input, but large.
 
 ### Deeply nested values
 
