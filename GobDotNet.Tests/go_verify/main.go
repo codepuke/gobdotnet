@@ -178,6 +178,23 @@ type SelfRef struct {
 	N int
 }
 
+// Celsius is a named non-struct type, registered as main.Celsius (must match
+// generate_testdata.go).
+type Celsius float64
+
+// Box holds one interface value (must match generate_testdata.go).
+type Box struct {
+	Value any
+}
+
+// typedValue reports an interface value with its Go type, as %T prints it.
+func typedValue(v any) map[string]any {
+	if v == nil {
+		return map[string]any{"type": "<nil>", "value": nil}
+	}
+	return map[string]any{"type": fmt.Sprintf("%T", v), "value": tagged(reflect.ValueOf(v))}
+}
+
 // eventJSON reports an Event as generate_testdata.go's sidecars do.
 func eventJSON(e Event) map[string]any {
 	_, offset := e.At.Zone()
@@ -553,6 +570,46 @@ func run(testName string, data []byte) {
 		writeOK(tagged(reflect.ValueOf(v)))
 
 	// Reported with tagged, so a nil *[3]int is null and any other array a list.
+	// A stream of Box values, each Value reported with its Go type.
+	case "interface_wrapped":
+		dec := gob.NewDecoder(bytes.NewReader(data))
+		var out []any
+		for {
+			var b Box
+			err := dec.Decode(&b)
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				writeErr(fmt.Sprintf("decode value %d: %v", len(out), err))
+				return
+			}
+			out = append(out, typedValue(b.Value))
+		}
+		writeOK(out)
+
+	// A map[any]int, its keys reported with their Go types: int(1), int64(1).
+	case "interface_any_keys":
+		v, err := decode[map[any]int](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		out := make(map[string]int, len(v))
+		for k, n := range v {
+			out[fmt.Sprintf("%T(%v)", k, k)] = n
+		}
+		writeOK(out)
+
+	// One top-level interface value: Decode(&v) with v any.
+	case "interface_toplevel_point":
+		var v any
+		if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&v); err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(typedValue(v))
+
 	case "self_ref_fields":
 		v, err := decode[SelfRef](data)
 		if err != nil {
@@ -673,7 +730,7 @@ func run(testName string, data []byte) {
 
 // tagged converts a decoded value to JSON-friendly data that keeps dynamic
 // types: a struct becomes an object with its fields plus "gob_type", its Go
-// type name.
+// type name, except a time.Time, which becomes its RFC 3339 form.
 func tagged(v reflect.Value) any {
 	switch v.Kind() {
 	case reflect.Interface, reflect.Pointer:
@@ -682,6 +739,9 @@ func tagged(v reflect.Value) any {
 		}
 		return tagged(v.Elem())
 	case reflect.Struct:
+		if t, ok := v.Interface().(time.Time); ok {
+			return t.Format(time.RFC3339Nano)
+		}
 		out := map[string]any{"gob_type": v.Type().Name()}
 		for i := 0; i < v.NumField(); i++ {
 			out[v.Type().Field(i).Name] = tagged(v.Field(i))
@@ -721,6 +781,9 @@ func main() {
 	// []any: the interface_values case needs these.
 	gob.Register(map[string]int{})
 	gob.Register([]any{})
+	gob.Register(Celsius(0))
+	gob.Register(time.Time{})
+	gob.Register(Box{})
 	gob.RegisterName("main.S", SelfS{})
 	gob.RegisterName("main.M", SelfM{})
 	gob.RegisterName("main.A", SelfA{})

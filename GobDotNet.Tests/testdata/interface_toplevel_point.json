@@ -1,0 +1,14 @@
+{
+  "go_names": [
+    "main.Point"
+  ],
+  "type": "interface",
+  "value": {
+    "type": "main.Point",
+    "value": {
+      "X": 3,
+      "Y": 4,
+      "gob_type": "Point"
+    }
+  }
+}

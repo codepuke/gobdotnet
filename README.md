@@ -207,7 +207,7 @@ A registered class gets each field by Go field name (`[GobField(Name)]` honoured
 | `[N]T` | `object?[]` of length N; encode via `GobFieldType.ArrayOf` | Exactly N elements. An absent field (Go omits only a nil `*[N]T`) decodes to null, like an absent struct field. A decoded struct re-encodes its arrays as arrays; a top-level one needs `Encode(arr, GobFieldType.ArrayOf(...))`. A C# array property derives as a slice |
 | `map[K]V` | `Dictionary<K, V>` | Decoded as `Dictionary<object, object?>` |
 | `struct` | `[GobStruct]` POCO or `GobObject` | POCO requires registration |
-| `interface{}` | `object?` | Concrete value embedded; structs become `GobObject` |
+| `interface{}` | `object?` | Concrete value embedded; structs become `GobObject`. With `WrapInterfaces`, every value is a `GobInterface` keeping its Go name |
 | `time.Time` | `DateTimeOffset` | Requires `DefaultCodecs.All` |
 | `uuid.UUID` | `Guid` | Requires `DefaultCodecs.All` |
 | `time.Duration` | `TimeSpan` via `GobFieldType.Duration` | 100 ns tick precision |
@@ -407,6 +407,16 @@ Console.WriteLine(inner["X"]);      // 7
 
 A nil interface used as a map key, as in Go's `map[any]int{nil: 1}`, decodes to the key `GobNil.Value`, since a `Dictionary` cannot hold `null`. It prints as `nil`, and the encoder writes it back as a nil interface.
 
+By default a number, string, slice, map or marshaler in an interface decodes to the plain value, without its Go name. Set `WrapInterfaces = true` on the decoder (or pass `wrapInterfaces: true` to `Gob.Decode`) and every non-nil interface value, structs included, decodes to a `GobInterface(goName, type, value)` with the name Go sent and the concrete wire type, so it re-encodes into an interface as it came:
+
+```csharp
+var dec = new GobDecoder(stream) { WrapInterfaces = true };
+var box = dec.Decode<GobObject>();
+var value = (GobInterface)box["Value"]!;   // e.g. GoName "main.Celsius", Type GobFieldType.Float, Value 21.5
+```
+
+With the option on, a top-level interface value is a `GobInterface` (so `Decode<long>()` of one throws), `GobInterface`s compare by name and value (so a `map[any]V` keeps `int(1)` and `int64(1)` apart), a value a codec decoded re-encodes only through the same codec (decode without codecs for byte-exact round trips), and a registered class re-encodes by field name. See [Decoding](docs/04-decoding.md#keeping-every-interface-values-go-name-wrapinterfaces).
+
 ### Encoding (C# → Go)
 
 Go's decoder finds an interface value's concrete type by the name Go registered it under: `gob.Register(Point{})` in package `main` registers `"main.Point"`. Tell the encoder that name with `Register(goName, schema)`:
@@ -453,7 +463,7 @@ enc.Encode(new Dictionary<string, object?> { ["Value"] = counts }, schema);
 enc.Encode(new GobInterface("string", GobFieldType.String, "hello"));
 ```
 
-It goes anywhere an interface value does (an interface field, an element or key of a `[]any` or `map[any]V`, another `GobInterface`'s value) and accepts structs too. The name is the one Go's decoder looks the type up by: `reflect.Type.String()` for a type with no name (`"int"`, `"string"`, `"float64"`, `"[]int"`, `"[]uint8"` for `[]byte`, `"map[string]int"`, `"[]interface {}"`) and the package-qualified name for a named type (`"main.Point"`). Go registers the basic types and slices of them itself; the Go reader must `gob.Register` anything else, maps included, or decoding fails with "name not registered for interface". A decoded interface value does not keep its Go name, so re-encoding a decoded struct whose interface field holds a non-struct value needs the value wrapped.
+It goes anywhere an interface value does (an interface field, an element or key of a `[]any` or `map[any]V`, another `GobInterface`'s value) and accepts structs too. The name is the one Go's decoder looks the type up by: `reflect.Type.String()` for a type with no name (`"int"`, `"string"`, `"float64"`, `"[]int"`, `"[]uint8"` for `[]byte`, `"map[string]int"`, `"[]interface {}"`) and the package-qualified name for a named type (`"main.Point"`). Go registers the basic types and slices of them itself; the Go reader must `gob.Register` anything else, maps included, or decoding fails with "name not registered for interface". A decoded struct keeps its Go name; any other decoded interface value keeps it only when decoded with `WrapInterfaces` (below), and otherwise needs wrapping again to be re-encoded into an interface.
 
 ---
 
@@ -636,7 +646,7 @@ Measured on Apple M3 Max, .NET 10.0.5, BenchmarkDotNet short job. Compared again
 
 - **No async API.** `EncodeAsync`/`DecodeAsync` are explicitly out of scope. Use a thread pool worker with the synchronous API if needed.
 - **Bounded input.** Messages are capped at 1 GiB (Go allows 8 GiB) and nesting at 10,000 levels, fewer on a thread with a small stack: each level takes about 1 KiB, so decode on a `new Thread(work, maxStackSize: 16 * 1024 * 1024)` to reach the limit. (gobts caps nesting at 1,000 and pygob at 10,000, both configurable; pygob is bounded in practice by Python's recursion limit, about 400 to 500 levels.) A decoder fills in at most 1,048,576 struct fields plus 64 per byte of message body, its zero-value budget: Go omits zero fields, so without a limit a tiny stream of wide, empty structs would decode to billions of zero values. All-zero values of a wide struct are what it refuses first: Go's `make([]Wide300, 5156)` of a 300-field struct decodes, and 5,157 elements do not. Set `ZeroValueBudget` to change the rate per byte (`0` for the floor alone, `long.MaxValue` for no limit). See [Limits](docs/04-decoding.md#limits).
-- **Map keys use .NET equality.** Every map decodes to `Dictionary<object, object?>`, so Go keys that are distinct in Go but equal in .NET collapse into one entry, holding the value read last: integers of different Go types with the same value in a `map[any]V` (`int(1)` and `int64(1)` both decode to `1L`), and NaN keys, which Go keeps apart because NaN never equals itself. Struct and array keys decode to `GobObject` and `object?[]`, which compare by reference, so finding one by value means iterating.
+- **Map keys use .NET equality.** Every map decodes to `Dictionary<object, object?>`, so Go keys that are distinct in Go but equal in .NET collapse into one entry, holding the value read last: integers of different Go types with the same value in a `map[any]V` (`int(1)` and `int64(1)` both decode to `1L`, unless decoded with `WrapInterfaces`), and NaN keys, which Go keeps apart because NaN never equals itself. Struct and array keys decode to `GobObject` and `object?[]`, which compare by reference, so finding one by value means iterating.
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model them.
 - **No `BigInteger`.** Throws `GobEncodeException` at schema derivation: fail loud.
 - **A top-level Go array decodes to `object?[]`, which needs its type to encode.** Go's `[3]int` sent on its own decodes to an `object?[]` of 3 elements (a slice to `List<object?>`, a map to `Dictionary<object, object?>`), whose C# type does not say which Go type it was: encode it with `enc.Encode(arr, GobFieldType.ArrayOf(GobFieldType.Int, 3))` (see [Encoding](docs/03-encoding.md#top-level-values-with-their-go-type)). An array inside a decoded struct keeps its type in the struct's schema (`ArrayOf`), so it re-encodes as an array with no help. A C# array property derives as a slice.

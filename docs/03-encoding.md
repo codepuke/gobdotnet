@@ -186,9 +186,13 @@ them itself; the Go reader must `gob.Register` anything else, or decoding fails 
 | `[]any` | `"[]interface {}"` | `SliceOf(Interface)` | no: `gob.Register([]any{})` |
 | `Point` in package `main` | `"main.Point"` | `StructOf(pointSchema)` | no: `gob.Register(Point{})` |
 
-A decoded struct keeps the name it came in under, but a decoded number, string,
-slice or map does not, so to re-encode a decoded struct whose interface field holds
-one of those, wrap that value in a `GobInterface`.
+A decoded struct keeps the name it came in under. A decoded number, string, slice,
+map or marshaler keeps it only when decoded with `WrapInterfaces` (see
+[Decoding](04-decoding.md#keeping-every-interface-values-go-name-wrapinterfaces)),
+which returns every interface value as a `GobInterface` with Go's name and the
+concrete wire type: it re-encodes under the same name, as a type Go accepts. Without
+the option, wrap such a value in a `GobInterface` yourself to re-encode it into an
+interface.
 
 ## Errors
 

@@ -111,6 +111,27 @@ public sealed class GobDecoder
                 "The zero-value budget cannot be negative: use 0 for the 1 Mi floor alone, or long.MaxValue for no limit.");
     }
 
+    /// <summary>
+    /// Whether every non-nil interface value decodes to a <see cref="GobInterface"/>
+    /// that keeps the name Go sent it under: <c>GobInterface("int", GobFieldType.Int,
+    /// 42L)</c> for Go's <c>any(42)</c>, <c>GobInterface("main.Point",
+    /// GobFieldType.StructOf(schema), point)</c> for a registered struct. This covers
+    /// interface fields, elements, map keys and values, nested interfaces and a
+    /// top-level interface value (Go's <c>Encode(&amp;x)</c> with <c>x any</c>). The
+    /// value inside is decoded as it would be without the option (a struct is still a
+    /// <see cref="GobObject"/> with its <see cref="GobObject.GoName"/>, or a registered
+    /// class), and the type is the one the decoded schemas use for the wire type, so a
+    /// wrapped value re-encodes into an interface under the same name, as a type Go
+    /// accepts. A nil interface is still <see langword="null"/> (a nil map key,
+    /// <see cref="GobNil.Value"/>). Off by default: interface values then decode to the
+    /// plain value, and only a struct keeps its Go name. With the option on, a
+    /// top-level interface value is a <see cref="GobInterface"/>, so
+    /// <c>Decode&lt;long&gt;()</c> of one throws <see cref="InvalidCastException"/>, and
+    /// a map with interface keys keeps keys that are distinct in Go but equal in .NET,
+    /// such as <c>int(1)</c> and <c>int64(1)</c>.
+    /// </summary>
+    public bool WrapInterfaces { get; init; }
+
     public GobDecoder(Stream stream, IReadOnlyDictionary<string, IGobCodec>? codecs = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -426,6 +447,8 @@ public sealed class GobDecoder
     /// the value is decoded in place on the shared buffer, and the count is ignored.
     /// A struct keeps the name, the one Go registered (<c>main.Point</c>), as
     /// <see cref="GobObject.GoName"/>, so it re-encodes into an interface under it.
+    /// With <see cref="WrapInterfaces"/>, every value is wrapped in a
+    /// <see cref="GobInterface"/> that keeps the name and the concrete type.
     /// </summary>
     private object? DecodeInterface()
     {
@@ -439,7 +462,15 @@ public sealed class GobDecoder
 
         int concreteId = DecodeTypeSequence(isInterface: true);
         _buf.ReadUInt();
-        return DecodeValue(concreteId, goName);
+        if (!WrapInterfaces) return DecodeValue(concreteId, goName);
+
+        // A GobInterface cannot hold an interface type, and Go never sends one as a
+        // concrete type: it has no value of its own.
+        if (concreteId == BootstrapTypeIds.Interface)
+            throw new GobDecodeException(
+                $"Interface value \"{goName}\" names the interface type as its concrete type.");
+        object? value = DecodeValue(concreteId, goName);
+        return new GobInterface(goName, FieldTypeFor(concreteId), value);
     }
 
     private List<object?> DecodeSlice(SliceWireType wt)

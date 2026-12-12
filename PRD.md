@@ -188,7 +188,7 @@ Our codec registry keys use the unqualified form to match Go's wire convention.
 | `[N]T` | `T[]` | Decoded as an `object?[]` of exactly N elements; an absent field (Go omits only a nil `*[N]T`) decodes to null, like an absent struct field |
 | `map[K]V` | `Dictionary<TKey, TValue>` | Decoded as `Dictionary<object, object?>`; a nil interface key becomes `GobNil.Value` |
 | `struct` | Attributed POCO or `GobObject` | `[GobStruct("TypeName")]` for encoding; decoded to POCO if registered |
-| `interface{}` | `object?` | Decoded inner value; structs become `GobObject` or registered POCO |
+| `interface{}` | `object?` | Decoded inner value; structs become `GobObject` or registered POCO. With `WrapInterfaces`, every non-nil value is a `GobInterface(goName, type, value)` |
 | `GobEncoder` / `BinaryMarshaler` / `TextMarshaler` | `GobEncoded` or custom type if codec registered | |
 | `time.Time` (with default codecs) | `DateTimeOffset` | See [TimeCodec](#timecodec-details) for precision and offset behavior |
 | `uuid.UUID` (with default codecs) | `Guid` | See [GuidCodec](#guidcodec-details) for Go package compatibility |
@@ -314,13 +314,17 @@ interface value goes (as a struct field it is a zero value, and omitted).
 
 ```csharp
 /// <summary>A value for a Go interface, with the concrete type's Go name and wire type.</summary>
-public sealed class GobInterface
+public sealed class GobInterface : IEquatable<GobInterface>
 {
     public string GoName { get; }        // e.g. "int", "[]uint8", "map[string]int", "main.Point"
     public GobFieldType Type { get; }
     public object? Value { get; }
 
+    // Rejects an empty name (a nil interface) and GobFieldType.Interface as the type.
     public GobInterface(string goName, GobFieldType type, object? value);
+
+    // Equal by (GoName, Value); Type is not compared.
+    public bool Equals(GobInterface? other);
 }
 ```
 
@@ -597,6 +601,14 @@ public sealed class GobDecoder
     public long ZeroValueBudget { get; init; }
 
     /// <summary>
+    /// Decode every non-nil interface value (fields, elements, map keys and values,
+    /// nested and top-level) as a GobInterface: the name as sent, the cached descriptor
+    /// of the concrete wire type, and the value decoded as without the option. A nil
+    /// interface stays null (GobNil.Value as a map key). Default false.
+    /// </summary>
+    public bool WrapInterfaces { get; init; }
+
+    /// <summary>
     /// Decode the next value from the stream.
     /// Thread-safe: concurrent Decode calls are serialized.
     /// Throws EndOfStreamException at end of stream (idiomatic .NET).
@@ -657,13 +669,15 @@ public static class Gob
     public static object? Decode(byte[] data,
         IReadOnlyDictionary<string, IGobCodec>? codecs = null,
         GobStringErrors stringErrors = GobStringErrors.Strict,
-        long zeroValueBudget = GobDecoder.DefaultZeroValueBudget);
+        long zeroValueBudget = GobDecoder.DefaultZeroValueBudget,
+        bool wrapInterfaces = false);
 
     /// <summary>Decode first value from byte array and cast to T.</summary>
     public static T Decode<T>(byte[] data,
         IReadOnlyDictionary<string, IGobCodec>? codecs = null,
         GobStringErrors stringErrors = GobStringErrors.Strict,
-        long zeroValueBudget = GobDecoder.DefaultZeroValueBudget);
+        long zeroValueBudget = GobDecoder.DefaultZeroValueBudget,
+        bool wrapInterfaces = false);
 }
 ```
 
@@ -1485,7 +1499,7 @@ Benchmarks run on every release candidate to catch performance regressions. Resu
 
 Documented limitations (equivalent to those in the Python port plus C#-specific items):
 
-- **Non-struct interface values need a `GobInterface`.** A decoded interface value does not keep its Go name, so re-encoding a decoded struct whose interface field holds a number, string, slice or map needs the value wrapped in a `GobInterface` naming the Go type.
+- **Non-struct interface values need a `GobInterface`, or `WrapInterfaces`.** By default a decoded interface value other than a struct does not keep its Go name, so re-encoding a decoded struct whose interface field holds a number, string, slice or map needs the value wrapped in a `GobInterface` naming the Go type. `GobDecoder.WrapInterfaces` (and `Gob.Decode(..., wrapInterfaces: true)`) decodes every non-nil interface value, structs included, as a `GobInterface` with the name Go sent, the cached descriptor of the concrete wire type and the value, which re-encodes as it came. `GobInterface` equality is by (GoName, Value), so interface-keyed maps keep Go's distinct keys.
 - **`interface{}` encoding requires type registration.** For Go→C# decoding, `Register()` is not needed: the gob stream embeds inline type definitions, and a struct decoded from an interface keeps its Go name as `GobObject.GoName`. For C#→Go encoding of interface fields, call `encoder.Register(goName, schema)` so the encoder sends the name Go registered (`"main.Point"`) rather than the bare schema name. Nothing is registered automatically, `[GobStruct]` classes included.
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model pointers.
 - **No channel, function, or unexported fields.** Go's `encoding/gob` rejects these; gobdotnet follows suit.

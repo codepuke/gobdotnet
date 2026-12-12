@@ -1,0 +1,59 @@
+{
+  "go_names": [
+    "int",
+    "[]int",
+    "map[string]int",
+    "main.Celsius",
+    "time.Time",
+    "main.Point",
+    "main.Box",
+    ""
+  ],
+  "type": "multi",
+  "value": [
+    {
+      "type": "int",
+      "value": 42
+    },
+    {
+      "type": "[]int",
+      "value": [
+        1,
+        2
+      ]
+    },
+    {
+      "type": "map[string]int",
+      "value": {
+        "a": 1
+      }
+    },
+    {
+      "type": "main.Celsius",
+      "value": 21.5
+    },
+    {
+      "type": "time.Time",
+      "value": "2024-01-02T03:04:05Z"
+    },
+    {
+      "type": "main.Point",
+      "value": {
+        "X": 3,
+        "Y": 4,
+        "gob_type": "Point"
+      }
+    },
+    {
+      "type": "main.Box",
+      "value": {
+        "Value": "inner",
+        "gob_type": "Box"
+      }
+    },
+    {
+      "type": "\u003cnil\u003e",
+      "value": null
+    }
+  ]
+}

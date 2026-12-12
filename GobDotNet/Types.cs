@@ -203,8 +203,16 @@ public sealed class GobSchema
 /// top-level interface value, as Go's <c>Encode(&amp;x)</c> with <c>x any</c> sends. A
 /// <see cref="GobObject"/> or <c>[GobStruct]</c> value in an interface needs no wrapper.
 /// A <see langword="null"/> <see cref="Value"/> sends the type's zero value.
+/// <para>
+/// A decoder with <see cref="GobDecoder.WrapInterfaces"/> returns one for every non-nil
+/// interface value, with the name Go sent and the decoded value's wire type, so it
+/// re-encodes as it came. Two are equal when their <see cref="GoName"/>s and
+/// <see cref="Value"/>s are (the type is not compared), so a dictionary of interface
+/// keys keeps Go's <c>int(1)</c> and <c>int64(1)</c> apart and can be looked up with a
+/// new <see cref="GobInterface"/>.
+/// </para>
 /// </remarks>
-public sealed class GobInterface
+public sealed class GobInterface : IEquatable<GobInterface>
 {
     /// <summary>The name Go's decoder looks the concrete type up by, such as <c>int</c> or <c>main.Point</c>.</summary>
     public string GoName { get; }
@@ -221,10 +229,23 @@ public sealed class GobInterface
         ArgumentNullException.ThrowIfNull(type);
         if (goName.Length == 0)
             throw new ArgumentException("An interface value's Go name cannot be empty: that is a nil interface.", nameof(goName));
+        if (ReferenceEquals(type, GobFieldType.Interface))
+            throw new ArgumentException(
+                "An interface value's concrete type cannot be an interface: give the type of the value it holds.",
+                nameof(type));
         GoName = goName;
         Type = type;
         Value = value;
     }
+
+    /// <summary>Equal when the Go names are equal (ordinally) and the values are equal; the type is not compared.</summary>
+    public bool Equals(GobInterface? other) =>
+        other is not null && (ReferenceEquals(this, other)
+            || (string.Equals(GoName, other.GoName, StringComparison.Ordinal) && Equals(Value, other.Value)));
+
+    public override bool Equals(object? obj) => Equals(obj as GobInterface);
+
+    public override int GetHashCode() => HashCode.Combine(StringComparer.Ordinal.GetHashCode(GoName), Value);
 
     public override string ToString() => $"{GoName}({Value})";
 }

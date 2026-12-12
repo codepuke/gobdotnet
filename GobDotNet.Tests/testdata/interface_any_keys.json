@@ -1,0 +1,12 @@
+{
+  "elem_type": "int",
+  "key_type": "interface",
+  "type": "map",
+  "value": {
+    "bool(true)": 3,
+    "float64(1)": 4,
+    "int(1)": 1,
+    "int64(1)": 2,
+    "string(a)": 5
+  }
+}

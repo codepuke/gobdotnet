@@ -201,6 +201,13 @@ type SelfRef struct {
 	N int
 }
 
+// Celsius is a named type that is not a struct: in an interface it travels as
+// its underlying float64, under the name main.Celsius.
+type Celsius float64
+
+// wrappedTime is the time.Time in interface_wrapped.
+var wrappedTime = time.Date(2024, time.January, 2, 3, 4, 5, 0, time.UTC)
+
 // The values of S, M and A every self_ref fixture uses.
 var (
 	selfS = SelfS{SelfS{}, SelfS{SelfS{}}}
@@ -788,6 +795,33 @@ func main() {
 		"value": M{"gob_type": "SelfRef", "S": selfSJSON, "M": selfMJSON, "A": selfAJSON, "N": 1}})
 	genFresh(dir, "self_ref_toplevel", nil, M{"type": "multi",
 		"value": []any{selfSJSON, selfMJSON, selfAJSON}})
+	// Interface values of every kind, each in a Box (a stream of eight), with
+	// the names Go sends them under; the Box in a Box nests two interfaces.
+	genFresh(dir, "interface_wrapped", nil, M{"type": "multi",
+		"go_names": []string{"int", "[]int", "map[string]int", "main.Celsius", "time.Time", "main.Point", "main.Box", ""},
+		"value": []any{
+			M{"type": "int", "value": 42},
+			M{"type": "[]int", "value": []int{1, 2}},
+			M{"type": "map[string]int", "value": M{"a": 1}},
+			M{"type": "main.Celsius", "value": 21.5},
+			M{"type": "time.Time", "value": wrappedTime.Format(time.RFC3339Nano)},
+			M{"type": "main.Point", "value": M{"gob_type": "Point", "X": 3, "Y": 4}},
+			M{"type": "main.Box", "value": M{"gob_type": "Box", "Value": "inner"}},
+			M{"type": "<nil>", "value": nil},
+		}})
+
+	// A map whose interface keys are equal in .NET but distinct in Go, written
+	// in the order of the literal.
+	genFresh(dir, "interface_any_keys",
+		inOrder("\x03int", "\x05int64", "\x04bool", "\x07float64", "\x06string"),
+		M{"type": "map", "key_type": "interface", "elem_type": "int",
+			"value": M{"int(1)": 1, "int64(1)": 2, "bool(true)": 3, "float64(1)": 4, "string(a)": 5}})
+
+	// A top-level interface value holding a struct: Encode(&v) with v any.
+	genFresh(dir, "interface_toplevel_point", nil, M{"type": "interface",
+		"go_names": []string{"main.Point"},
+		"value":    M{"type": "main.Point", "value": M{"gob_type": "Point", "X": 3, "Y": 4}}})
+
 	genFresh(dir, "self_ref_interfaces", nil, M{"type": "slice", "elem_type": "interface",
 		"go_names": []string{"main.S", "main.M", "main.A"},
 		"value":    []any{selfSJSON, selfMJSON, selfAJSON}})
@@ -864,6 +898,22 @@ func encodeFresh(name string, e *gob.Encoder) {
 	switch name {
 	case "unnamed_struct_types":
 		must(e.Encode(TwoMaps{MA: map[string]A2{"x": {K: 1}}, MB: map[string]B2{"y": {L: "z"}}}))
+	case "interface_wrapped":
+		gob.Register(Celsius(0))
+		gob.Register(time.Time{})
+		gob.Register(map[string]int{})
+		gob.Register(Point{})
+		gob.Register(Box{})
+		for _, v := range []any{42, []int{1, 2}, map[string]int{"a": 1}, Celsius(21.5), wrappedTime,
+			Point{X: 3, Y: 4}, Box{Value: "inner"}, nil} {
+			must(e.Encode(Box{Value: v}))
+		}
+	case "interface_any_keys":
+		must(e.Encode(map[any]int{int(1): 1, int64(1): 2, true: 3, float64(1): 4, "a": 5}))
+	case "interface_toplevel_point":
+		gob.Register(Point{})
+		var v any = Point{X: 3, Y: 4}
+		must(e.Encode(&v))
 	case "self_ref_fields":
 		must(e.Encode(SelfRef{S: selfS, M: selfM, A: selfA, N: 1}))
 	case "self_ref_toplevel":

@@ -735,6 +735,87 @@ public class GoVerifyTests
         AssertSameJson(Normalize(SidecarValue("self_ref_toplevel")), Normalize(result));
     }
 
+    // ── Interface values decoded with WrapInterfaces and re-encoded ─────────
+
+    public static TheoryData<string, string, bool> WrappedStreams => new()
+    {
+        // fixture, the go_verify case that reads it, whether to decode with DefaultCodecs
+        { "interface_wrapped", "interface_wrapped", false },
+        { "interface_wrapped", "interface_wrapped", true },
+        { "interface_any_keys", "interface_any_keys", false },
+        { "interface_toplevel_point", "interface_toplevel_point", false },
+        { "interface_pointer_name", "interface_pointer_name", false },
+        { "self_ref_interfaces", "self_ref_interfaces", false },
+        { "interface_slice", "interface_slice", false },
+        { "interface_nested", "interface_nested", false },
+        { "interface_nested_3level", "interface_nested", false },
+        { "interface_nested_collections", "interface_nested", false },
+        { "map_nil_key", "map_nil_key", false },
+    };
+
+    [SkippableTheory]
+    [MemberData(nameof(WrappedStreams))]
+    public void GoVerify_WrappedInterfaces_ReencodeAsGoSentThem(string fixture, string verifyCase, bool codecs)
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // Every value of the stream, decoded with WrapInterfaces and encoded again by
+        // one encoder, reads in Go exactly as the stream Go wrote does: the same
+        // concrete types, under the same names, with the same values. A top-level
+        // []any or map[any]int is a List or Dictionary, encoded with its type.
+        var codecSet = codecs ? DefaultCodecs.All : null;
+        byte[] original = Fixture(fixture);
+        var stream = new MemoryStream();
+        var enc = new GobEncoder(stream, codecSet);
+        foreach (var value in WrapInterfacesTests.DecodeAll(original, wrap: true, codecSet))
+        {
+            switch (value)
+            {
+                case List<object?> list: enc.Encode(list, GobFieldType.SliceOf(GobFieldType.Interface)); break;
+                case Dictionary<object, object?> map:
+                    enc.Encode(map, GobFieldType.MapOf(GobFieldType.Interface, GobFieldType.Int)); break;
+                default: enc.Encode<object>(value!); break;
+            }
+        }
+
+        var expected = RunGoVerify(verifyCase, original);
+        var result = RunGoVerify(verifyCase, stream.ToArray());
+
+        AssertSameJson(Normalize(expected), Normalize(result));
+    }
+
+    [SkippableTheory]
+    [InlineData("interface_wrapped")]
+    [InlineData("interface_any_keys")]
+    [InlineData("interface_toplevel_point")]
+    public void GoVerify_WrappedInterfaceFixtures_MatchTheirSidecars(string fixture)
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // The sidecars say what Go wrote; go_verify reads the fixture the same way.
+        AssertSameJson(Normalize(SidecarValue(fixture)), Normalize(RunGoVerify(fixture, Fixture(fixture))));
+    }
+
+    [SkippableFact]
+    public void GoVerify_SelfReferentialCollections_InInterfaces()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // []any{S, M, A}, registered as main.S, main.M and main.A, decoded with
+        // WrapInterfaces and encoded again: Go reads its own types back.
+        var items = Gob.Decode<List<object?>>(Fixture("self_ref_interfaces"), wrapInterfaces: true);
+        Assert.Equal(WrapInterfacesTests.GoNames("self_ref_interfaces"),
+            items.Select(i => Assert.IsType<GobInterface>(i).GoName).ToList());
+
+        var result = RunGoVerify("self_ref_interfaces", Gob.Encode(items));
+
+        Assert.Equal(["main.SelfS", "main.SelfM", "main.SelfA"],
+            result.EnumerateArray().Select(e => e.GetProperty("type").GetString()).ToList());
+        var values = SidecarValue("self_ref_interfaces").EnumerateArray().ToList();
+        for (int i = 0; i < values.Count; i++)
+            AssertSameJson(Normalize(values[i]), Normalize(result[i].GetProperty("value")));
+    }
+
     private static byte[] Fixture(string name) =>
         File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", name + ".gob"));
 

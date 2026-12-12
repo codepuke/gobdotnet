@@ -76,7 +76,14 @@ the whole point. These are the details that most often surprise people.
   [Limits](04-decoding.md#limits).
 - **Map keys use .NET equality.** Go keys that are distinct in Go but equal in .NET,
   such as `int(1)` and `int64(1)` in a `map[any]V`, or several NaN keys, decode to one
-  entry. See [Decoding](04-decoding.md#maps).
+  entry, unless the keys are interface values decoded with `WrapInterfaces`. See
+  [Decoding](04-decoding.md#maps).
+- **Interface values other than structs need their Go name to re-encode.** A struct
+  decoded from an interface keeps the name Go sent it under; a number, slice, map or
+  marshaler keeps it only when decoded with `WrapInterfaces`, which returns every
+  interface value as a `GobInterface`. Without the option, wrap such a value in a
+  `GobInterface` to put it back in an interface. See
+  [Decoding](04-decoding.md#keeping-every-interface-values-go-name-wrapinterfaces).
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model
   them.
 - **No `BigInteger`.** Throws `GobEncodeException` at schema derivation: fail loud,

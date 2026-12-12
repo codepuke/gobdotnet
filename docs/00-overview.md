@@ -79,7 +79,7 @@ re-encodes to what Go sent.
 | `[N]T` | `object?[]` of length N; encode via `GobFieldType.ArrayOf` | Exactly N elements. An absent field (Go omits only a nil `*[N]T`) decodes to null, like an absent struct field. A decoded struct re-encodes its arrays as arrays; a top-level one needs `Encode(arr, GobFieldType.ArrayOf(...))`. A C# array property derives as a slice |
 | `map[K]V` | `Dictionary<K, V>` | Decodes as `Dictionary<object, object?>` |
 | `struct` | `[GobStruct]` POCO or `GobObject` | POCO requires registration |
-| `interface{}` | `object?` | Concrete value embedded; structs become `GobObject` |
+| `interface{}` | `object?` | Concrete value embedded; structs become `GobObject`. With `WrapInterfaces`, every value is a `GobInterface` keeping its Go name |
 | `time.Time` | `DateTimeOffset` | Requires `DefaultCodecs.All` |
 | `uuid.UUID` | `Guid` | Requires `DefaultCodecs.All` |
 | `time.Duration` | `TimeSpan` via `GobFieldType.Duration` | 100 ns tick precision |

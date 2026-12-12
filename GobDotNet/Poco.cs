@@ -108,6 +108,10 @@ internal static class Poco
 
         switch (value)
         {
+            // An interface value decoded with WrapInterfaces: the property wants what it holds.
+            case GobInterface iface:
+                return TryConvert(iface.Value, target, codecs, out result, out why);
+
             case long or ulong when IsInteger(target):
                 try
                 {

@@ -97,6 +97,51 @@ type, such as Go's `type Node struct { Val int; Next *Node }`, decodes to a
 
 :::examples interface-values
 
+### Keeping every interface value's Go name: `WrapInterfaces`
+
+By default only a struct keeps the name it came in under; a number, string, slice,
+map, named non-struct type (Go's `type Celsius float64`, registered as
+`"main.Celsius"`) or marshaler in an interface decodes to the plain value, so it
+needs a `GobInterface` again to be re-encoded into an interface. Set
+`WrapInterfaces` (or pass `wrapInterfaces: true` to `Gob.Decode`) and every non-nil
+interface value decodes to a `GobInterface` instead: the name Go sent, the
+descriptor of the concrete wire type, and the value decoded as it would be without
+the option. That covers interface fields, elements, map keys and values, nested
+interfaces and a top-level interface value (Go's `Encode(&x)` with `x any`):
+
+```csharp
+using GobDotNet;
+
+// What Go's Encode(&x) sends for var x any = 42.
+byte[] bytes = Gob.Encode(new GobInterface("int", GobFieldType.Int, 42L));
+
+var dec = new GobDecoder(new MemoryStream(bytes)) { WrapInterfaces = true };
+var value = (GobInterface)dec.Decode()!;
+Console.WriteLine($"{value.GoName} {value.Value}");   // int 42
+
+// It re-encodes as Go sent it: the same name, and a type Go accepts.
+byte[] again = Gob.Encode(value);
+Console.WriteLine(again.SequenceEqual(bytes));        // True
+```
+
+- A struct is wrapped too: `GobInterface("main.Point", GobFieldType.StructOf(schema),
+  point)`, whose `GobObject` still has its `GoName`. The descriptor is the one the
+  decoded schemas use, built once per type, so a struct's is its schema's.
+- A nil interface is still `null`, and a nil map key `GobNil.Value`.
+- Two `GobInterface`s are equal when their names and values are (the type is not
+  compared). So a `map[any]V` keeps keys that are distinct in Go but equal in .NET,
+  such as `int(1)` and `int64(1)`, and is looked up with a new `GobInterface`:
+  `map[new GobInterface("int64", GobFieldType.Int, 1L)]`.
+- With the option on, a top-level interface value is a `GobInterface`, so
+  `Decode<long>()` of one throws `InvalidCastException`; ask for `GobInterface`.
+- A value a codec decoded (a `DateTimeOffset` for a `time.Time`) re-encodes only
+  through an encoder with the same codec. Decode without codecs, keeping
+  `GobEncoded`s, for a byte-exact round trip.
+- A registered class (`Register<T>`) in an interface is wrapped as it decoded, and
+  re-encodes by Go field name. A property typed `object` (or `GobInterface`) gets the
+  `GobInterface`; a property of any other type gets the value it holds, converted as
+  usual.
+
 ## Maps
 
 A Go map decodes to a `Dictionary<object, object?>`, whatever its key and value
@@ -110,6 +155,10 @@ value read last:
 - Go keeps every NaN key of a `map[float64]V` as its own entry, since NaN never
   equals itself. .NET's `double.Equals` treats all NaNs as equal, so they become one
   entry.
+
+Decode with `WrapInterfaces` to keep the keys of a `map[any]V` apart: each is then a
+`GobInterface` that compares by its Go name and value (see
+[Interface values](#keeping-every-interface-values-go-name-wrapinterfaces)).
 
 Struct and array keys decode to `GobObject` and `object?[]`, which compare by
 reference. No entries collapse, but finding one by value means iterating over the
