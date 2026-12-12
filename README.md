@@ -285,7 +285,7 @@ A slice, map or array type that contains itself with no struct in the loop, like
 ```csharp
 static readonly GobFieldType S = GobFieldType.SliceOf(() => S);                       // type S []S
 static readonly GobFieldType M = GobFieldType.MapOf(GobFieldType.String, () => M);    // type M map[string]M
-static readonly GobFieldType A = GobFieldType.ArrayOf(() => GobFieldType.SliceOf(A), 2); // type A [2][]A
+static readonly GobFieldType A = GobFieldType.ArrayOf(() => GobFieldType.SliceOf(A!), 2); // type A [2][]A
 ```
 
 ### GobFieldType Descriptors

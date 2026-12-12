@@ -258,9 +258,9 @@ public abstract class GobFieldType
     // The element (or map value) type given as a function, called once, under a lock,
     // when first needed: a type that contains itself with no struct in the loop.
     // static readonly GobFieldType S = GobFieldType.SliceOf(() => S);   // type S []S
-    public static GobFieldType SliceOf(Func<GobFieldType> elem);
-    public static GobFieldType MapOf(GobFieldType key, Func<GobFieldType> value);
-    public static GobFieldType ArrayOf(Func<GobFieldType> elem, int length);
+    public static GobFieldType SliceOf(Func<GobFieldType?> elem);
+    public static GobFieldType MapOf(GobFieldType key, Func<GobFieldType?> value);
+    public static GobFieldType ArrayOf(Func<GobFieldType?> elem, int length);
 
     // Named primitive types (e.g., type Status string):
     public static GobFieldType SemanticInt<T>(Func<long, T> decode, Func<T, long> encode, T zero);

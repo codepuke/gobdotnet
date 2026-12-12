@@ -190,7 +190,7 @@ public class WrapInterfacesTests
     public void RegisteredClass_GetsTheWrappedValue_OrTheWrapper()
     {
         var celsius = DecodeAll(Fixture("interface_wrapped"), wrap: true)[3];
-        var bytes = Gob.Encode<object>(celsius);
+        var bytes = Gob.Encode<object>(celsius!);
 
         var dec = new GobDecoder(new MemoryStream(bytes)) { WrapInterfaces = true };
         dec.Register<FloatBox>("Box");

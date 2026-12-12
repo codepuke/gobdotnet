@@ -15,7 +15,7 @@ public class SelfReferentialCollectionTests
 {
     internal static readonly GobFieldType S = GobFieldType.SliceOf(() => S);
     internal static readonly GobFieldType M = GobFieldType.MapOf(GobFieldType.String, () => M);
-    internal static readonly GobFieldType A = GobFieldType.ArrayOf(() => GobFieldType.SliceOf(A), 2);
+    internal static readonly GobFieldType A = GobFieldType.ArrayOf(() => GobFieldType.SliceOf(A!), 2);
 
     internal static readonly GobSchema SelfRef = new("SelfRef",
         ("S", S), ("M", M), ("A", A), ("N", GobFieldType.Int));

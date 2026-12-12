@@ -381,8 +381,11 @@ public abstract class GobFieldType
     /// the element type is needed. This is how a slice type that contains itself is
     /// written, as Go's <c>type S []S</c>:
     /// <c>static readonly GobFieldType S = GobFieldType.SliceOf(() => S);</c>.
+    /// The function may return null, as the compiler thinks <c>S</c> might be inside its
+    /// own initializer, so that line compiles without a nullable warning; a null result
+    /// throws <see cref="InvalidOperationException"/> when the element type is needed.
     /// </summary>
-    public static GobFieldType SliceOf(Func<GobFieldType> elem) =>
+    public static GobFieldType SliceOf(Func<GobFieldType?> elem) =>
         new SliceType(new ElemType(Checked(elem, nameof(elem))));
 
     /// <summary>
@@ -391,15 +394,16 @@ public abstract class GobFieldType
     /// <c>static readonly GobFieldType M = GobFieldType.MapOf(GobFieldType.String, () => M);</c>.
     /// The key type is given at once: a Go map key cannot be a map or a slice.
     /// </summary>
-    public static GobFieldType MapOf(GobFieldType key, Func<GobFieldType> value) =>
+    public static GobFieldType MapOf(GobFieldType key, Func<GobFieldType?> value) =>
         new MapType(new ElemType(Checked(key, nameof(key))), new ElemType(Checked(value, nameof(value))));
 
     /// <summary>
     /// An array whose element type is given by a function, called once, the first time
     /// the element type is needed: Go's <c>type A [2][]A</c> is
-    /// <c>static readonly GobFieldType A = GobFieldType.ArrayOf(() => GobFieldType.SliceOf(A), 2);</c>.
+    /// <c>static readonly GobFieldType A = GobFieldType.ArrayOf(() => GobFieldType.SliceOf(A!), 2);</c>
+    /// (the <c>!</c> because the compiler takes <c>A</c> to be possibly null in its own initializer).
     /// </summary>
-    public static GobFieldType ArrayOf(Func<GobFieldType> elem, int length) =>
+    public static GobFieldType ArrayOf(Func<GobFieldType?> elem, int length) =>
         new ArrayType(new ElemType(Checked(elem, nameof(elem))), CheckedLength(length));
 
     private static T Checked<T>(T value, string paramName) where T : class =>
@@ -482,12 +486,12 @@ internal sealed class ArrayType(ElemType elem, int length) : GobFieldType
 internal sealed class ElemType
 {
     private GobFieldType? _value;
-    private Func<GobFieldType>? _factory;
+    private Func<GobFieldType?>? _factory;
     private bool _resolving;
 
     public ElemType(GobFieldType value) => _value = value;
 
-    public ElemType(Func<GobFieldType> factory) => _factory = factory;
+    public ElemType(Func<GobFieldType?> factory) => _factory = factory;
 
     public GobFieldType Value
     {

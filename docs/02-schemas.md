@@ -91,9 +91,14 @@ static class Types
 {
     public static readonly GobFieldType S = GobFieldType.SliceOf(() => S);                        // type S []S
     public static readonly GobFieldType M = GobFieldType.MapOf(GobFieldType.String, () => M);     // type M map[string]M
-    public static readonly GobFieldType A = GobFieldType.ArrayOf(() => GobFieldType.SliceOf(A), 2); // type A [2][]A
+    public static readonly GobFieldType A = GobFieldType.ArrayOf(() => GobFieldType.SliceOf(A!), 2); // type A [2][]A
 }
 ```
+
+Inside its own initializer the compiler takes the field to be possibly null. The
+function may return null, so `() => S` needs no `!`; passing the field to another
+method, as `SliceOf(A!)` does, needs one. A function that returns null throws
+`InvalidOperationException` when the type is first needed.
 
 A map's key type is given at once: a Go map key cannot be a slice or a map. The
 decoder builds the same kind of descriptor for such a type, so a decoded value whose
