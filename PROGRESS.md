@@ -13,11 +13,11 @@ Working log for implementing gobdotnet. Claude Code reads this at the start of e
 
 ## Current state
 
-**Phase:** All 8 phases done, plus the cross-port decisions D1 to D10 (Session 12). Version **0.1.0**, ready to tag (`CHANGELOG.md` has the v0.1.0 entry; the lead tags and releases). **513 tests passing**, incl. 34 go_verify cross-validation tests. No new build warnings (four fewer: the IL2070/IL2090 schema warnings and the RS2008 analyzer-tracking warnings are gone).
+**Phase:** All 8 phases done, plus the cross-port decisions D1 to D10 (Session 12) and the round-2 review items (Session 13). Version **0.1.0**, ready to tag (`CHANGELOG.md` has the v0.1.0 entry; the lead tags and releases). **584 tests passing**, incl. 39 go_verify cross-validation tests. No new build warnings.
 **Last session:** 2026-12-11
 **Branch:** main
 
-**Next session should start with:** the open items under "Discovered work, Session 12" (`[GobStruct]` structs in the generator, the unused `CreateFromFields`), then CI/CD. NuGet is out of scope for now: installs are a tagged checkout plus `ProjectReference` (README, docs/01).
+**Next session should start with:** the open notes under "Discovered work, Session 13", then CI/CD. NuGet is out of scope for now: installs are a tagged checkout plus `ProjectReference` (README, docs/01).
 
 > **Environment note:** on the macOS machine, `dotnet` 10.0.400 is installed system-wide at `/opt/homebrew/bin/dotnet` and is on `PATH`. On the Linux (WSL) machine there is no system `dotnet`: SDK 10.0.405 is in `~/.dotnet` (installed with `dotnet-install.sh`, no sudo), so run `export PATH=$HOME/.dotnet:$PATH` first.
 
@@ -66,16 +66,16 @@ See PRD §Implementation Plan → Phase 5.
 
 - [x] `IIncrementalGenerator` implementation in `GobDotNet.SourceGenerators`.
 - [x] Generates `GobSchema` static field per `[GobStruct]` partial class.
-- [x] Generates `IGobStructGenerated` interface implementation (`Schema`, `CreateFromFields`, `WriteFields`).
+- [x] Generates `IGobStructGenerated` interface implementation (`Schema`; `CreateFromFields` and `WriteFields` were removed in Session 13, `693a4a2`, as unused).
 - [x] `GobSchema.For<T>()` prefers generator output over reflection.
 - [x] Diagnostics `GOB001`–`GOB004` fire correctly.
 - [x] Tests: both generator path and reflection fallback produce behaviorally equivalent results.
 
-**Acceptance:** A `partial` class with `[GobStruct]` works under NativeAOT; a non-partial class falls back to reflection silently.
+**Acceptance:** A `partial` class with `[GobStruct]` works under NativeAOT; a non-partial class falls back to reflection silently. (Corrected in Session 13: the generator supplies schemas only; encoding and decoding `[GobStruct]` classes use reflection either way, and GOB001 is a warning.)
 
 **Notes:**
 - Generator handles nested types (partial classes nested inside other classes, e.g. test fixture classes).
-- `IGobFieldWriter` interface added to the runtime library for type-safe `WriteFields` dispatch.
+- `IGobFieldWriter` interface added to the runtime library for type-safe `WriteFields` dispatch (removed in Session 13 with `WriteFields`).
 - `GobSchema.For<T>()` checks for `IGobStructGenerated` then looks up the `__GobSchema` field via reflection — avoids re-deriving from property metadata.
 - 213 tests total (195 from Phase 5 + 18 new SourceGeneratorTests).
 
@@ -193,6 +193,8 @@ _(empty — all phases complete)_
 
 - **User-defined codecs cannot encode.** `GobEncoder.EncodeMarshalerTopLevel` (`Encoder.cs:140`) and the field-level path (`Encoder.cs:228`) both require the codec to implement `ICodecObjectEncoder`, which is **internal**. `RegisterCodec<T>` stores the codec as-is without wrapping it, so a codec defined outside the GobDotNet assembly can only ever decode — encoding a value of that type throws `GobEncodeException`. Decoding is fine: `GobDecoder.RegisterCodec<T>` (`Decoder.cs:44`) wraps the public `IGobCodec<T>.Decode` in a lambda. The README's "Custom Codecs" section shows an `Encode` method as though it were reachable; `docs/05-codecs.md` documents the real behaviour. **Fix (not done, needs a decision):** have `GobEncoder.RegisterCodec<T>` wrap the codec the way the decoder does, mirroring `RegisterCodecInternal`. This is a public-API behaviour change, so it was surfaced rather than applied.
 
+  **Resolved (D-4, `b5a8761`):** `IGobCodec` has boxed members with defaults in `IGobCodec<T>`, so constructor codecs encode too; the adapter and internal interfaces are gone.
+
   **Fixed 2026-08-20.** `GobEncoder.RegisterCodec<T>` now wraps codecs that lack `ICodecObjectEncoder` in a private `CodecEncoderAdapter<T>`, mirroring the decoder. Constructor-passed codec dictionaries are unchanged and still need the internal interfaces (documented in README and `docs/05-codecs.md`). The change was applied because the harmonized `custom-marshaler` snippet requires a full C# round-trip through a user-defined codec; it is proven by that snippet test, and the marshaler wire path it exercises was already covered by the Time/UUID go_verify tests.
 
 - **codepuke topic ids — gobdotnet defines the canonical set.** The codepuke site (`SYNCING.md`) extracts snippets by `snippet:start <topic>` region markers, and renders every language's variant of a topic in one tabbed block. When this work was done, `codepuke/content/manifest.json` had `"topics": []` for every source and **no sibling repo contained a single marker**, so gobdotnet went first. All 16 C# snippets live in `GobDotNet.Tests/ExampleSnippets.cs`, one topic per fact, which keeps the "at most once per file, at most once per language across all repos" rule auditable with a single grep.
@@ -226,18 +228,26 @@ _(empty — all phases complete)_
   - **Fixed (D7, `05b9ded`): a decoded struct with a marshaler field could not be re-encoded.** Its schema said `Bytes`; it now says `Marshaler(name, kind)`.
   - **Fixed (D10, `aaa4de4`): RS2008 in every consumer's build.** The generator's diagnostics had no analyzer release tracking; `AnalyzerReleases.Shipped.md` records GOB001 to GOB004 as Release 0.1.0.
   - **Note: an absent `[N]T` field decodes to an empty array.** The decoder's zero value for an array is `Array.Empty<object?>()`, not N zeros; re-encoding it writes count 0, which Go rejects ("length mismatch in decodeArray"). Go itself always sends array fields, all-zero ones included (checked with Go 1.27: a decoded `A{Arr [3]int}` re-encodes and Go reads `[0 0 0]`), so only a stream Go would not write shows this. A fix would make the zero value `Len` zeros and charge it to the D1 field budget.
-  - **Open: the generator emits `partial class` for every `[GobStruct]` type.** `GobStructAttribute` allows structs, but a `partial struct` or `partial record` gets `partial class` generated, which does not compile. Either restrict the attribute to classes or emit the right keyword.
-  - **Open: `IGobStructGenerated.CreateFromFields` is generated but unused.** The decoder populates registered classes through `Poco.Populate` (reflection). Using the generated method would make decoding into classes AOT-clean too.
+  - **Resolved ((b), `693a4a2`): the generator emits the declaration's own keyword and type parameters.** Was: the generator emits `partial class` for every `[GobStruct]` type. `GobStructAttribute` allows structs, but a `partial struct` or `partial record` gets `partial class` generated, which does not compile. Either restrict the attribute to classes or emit the right keyword.
+  - **Resolved (D-2, `693a4a2`): `CreateFromFields` and `WriteFields` are no longer generated**, and the docs no longer claim NativeAOT safety for classes. Was: `IGobStructGenerated.CreateFromFields` is generated but unused. The decoder populates registered classes through `Poco.Populate` (reflection). Using the generated method would make decoding into classes AOT-clean too.
   - **Note: TextMarshaler streams cannot come from the fixture generator.** Go 1.26 removed TextMarshaler support from gob, so tests build `TextMarshalerT` streams in code (`MarshalerTests.TextMarshalerStream`).
-  - **Note: a decoded interface value does not keep its Go name.** Re-encoding a decoded struct whose interface field holds a number, string, slice or map needs the value wrapped in a `GobInterface` (documented in README and docs/03).
+  - **Note: a decoded interface value does not keep its Go name.** Re-encoding a decoded struct whose interface field holds a number, string, slice or map needs the value wrapped in a `GobInterface` (documented in README and docs/03). **Partly resolved (P5, `421873c`):** a struct keeps it as `GobObject.GoName`; other values still need a `GobInterface`.
   - **Note: a checkout inside the consumer's project folder gets compiled into it** (the SDK globs every `.cs` under a project). The install docs place `MyApp/` and `external/gobdotnet` side by side.
+
+- **Discovered work, Session 13 (2026-12-11, round 2):**
+  - **Fixed (`3cac18d`): Go names collection wire types.** docs/07, the README and CLAUDE.md said collection wire types carry an empty `CommonType.Name`; Go sends `"map[string]int"`, `"[]int"`, `"[2]int"` (checked with Go 1.27). gobdotnet writes them unnamed, which Go accepts, and its decoder ignores the name.
+  - **Fixed (`693a4a2`): the generator rejected `DateTimeOffset` and `Guid` properties with GOB003**, which reflection maps to `Marshaler("Time", "gob")` and `Marshaler("UUID", "binary")`, so a `partial` class with either did not build. It now maps them the same way.
+  - **Fixed (`ce37873`): doc examples did not compile** (README Quick Start CS8803, the `Person` example GOB002, the installation page's undeclared `Point`). `DocExamplesTests` now compiles every whole program and every block's type declarations.
+  - **Note: a Go array decodes to `object?[]`, losing the element type.** Re-encoding needs `GobFieldType.ArrayOf` in a schema; a C# array property derives as a slice. Documented the same way in README, docs/00 and docs/07 now; a typed array descriptor on `GobObject` would remove the step.
+  - **Note: `[GobStruct]` classes are not trim- or NativeAOT-safe.** `Poco.FieldGetter` and `Poco.Populate` use reflection. Generating accessors that handle get-only properties and constructors with parameters would make them so; the removed `CreateFromFields` did not.
+  - **Note: the zero-value threshold stream is shared byte for byte** with pygob and gobts (`zero_value_budget_fits.gob`, n = 5,156; `zero_value_budget_exceeds.gob`, n = 5,157), checked with `cmp` in this session.
 
 ---
 
 ## Decisions log
 
 - **2026-04-17**: Targeted `net10.0` instead of PRD's `net8.0` — installed .NET is 10. No functional impact.
-- **2026-04-17**: Used `ICodecObjectDecoder` internal interface to avoid reflection on `ReadOnlySpan<byte>` — `MethodInfo.Invoke` can't box ref structs.
+- **2026-04-17** (superseded by D-4, 2026-12-11): Used `ICodecObjectDecoder` internal interface to avoid reflection on `ReadOnlySpan<byte>` — `MethodInfo.Invoke` can't box ref structs.
 - **2026-04-17** (superseded 2026-12-11): `DeferredInterface` private class in `GobDecoder` — placeholder for interface fields whose concrete value arrives in a subsequent top-level message. `SubstituteDeferreds` walks the object graph after all deferreds are resolved.
 - **2026-04-18** (superseded 2026-12-11; the `_topLevelSchemas` set was never filled, so a type sent at the top level was defined again inside an interface): Interface concrete types in `GobEncoder` must have ONLY an inline type def (inside the struct body), never a top-level type def message. Go's decoder returns "gob: duplicate type received" if the same type ID is registered twice. Tracked via `_topLevelSchemas` vs `_inlineSchemas` HashSets.
 - **2026-04-18**: `GobSchema.For(Type)` reflection fallback placed in `Types.cs` (alongside the schema class) rather than in `Encoder.cs`, so the decoder can also call it when registering POCOs.
@@ -245,12 +255,19 @@ _(empty — all phases complete)_
 - **2026-12-11**: Hostile-input limits are constants, not options: `MaxMessageLength` 1 GiB (Go's `tooBig` is 8 GiB, but a .NET array holds at most ~2 GiB and one message is read whole), `MaxDepth` 10,000 plus `RuntimeHelpers.TryEnsureSufficientExecutionStack()`, since a `StackOverflowException` cannot be caught. Schema building has no `catch`/`finally` in its recursion: a rethrow at every level used enough stack during unwinding to overflow on a 30,000-deep type chain. An abandoned build is detected at the next `Decode` instead.
 - **2026-12-11 (D5)**: Generated schemas are a `__GobSchema` property, not a static field initializer: assign-then-fill under one shared, re-entrant lock (`GobSchema.GeneratedSchemaLock`), taken on every read, so no thread sees a half-filled schema and two threads building mutually recursive types cannot deadlock. Not `Lazy<T>`, which would throw on the re-entrant read a cycle makes.
 - **2026-12-11 (D7)**: Marshaler kinds stay the strings `"gob"`, `"binary"`, `"text"`, as `IGobCodec.MarshalerType` and `GobFieldType.Marshaler` already used. A codec applies only to values of its own kind; a value of another kind under the same name decodes as `GobEncoded`. When encoding a `GobEncoded`, only its kind must match the field's, not its name (a pointer's marshaler arrives unnamed). `TimeCodec.Decode` (public) throws for an unrepresentable time and `TryDecode` returns false; only the decoder falls back to `GobEncoded`. Nanoseconds outside 0 to 999,999,999, which Go does not validate, also fall back. Encoding an offset of exactly -1 minute throws, as Go's `MarshalBinary` does. `PopulatePoco` became `Poco.Populate`, which converts or throws; unknown fields are still skipped, as in Go.
-- **2026-12-11 (D3)**: `StringErrors` is an init property on `GobDecoder` and an optional parameter of `Gob.Decode`, and applies to every string `GobBuffer.ReadString` reads, names in type definitions included. Interface type names are skipped, not decoded, so they are not checked.
+- **2026-12-11 (D3)**: `StringErrors` is an init property on `GobDecoder` and an optional parameter of `Gob.Decode`, and applies to every string `GobBuffer.ReadString` reads, names in type definitions included. Interface type names are skipped, not decoded, so they are not checked. (Superseded by P5: they are read under the same policy.)
 - **2026-12-11 (D1)**: The field budget is checked before the struct's values are allocated, and a failed check leaves it unchanged. .NET has no incremental-feed API, so there is no rollback to restore it. Templates are per decoder and type ID, and dropped with the schemas when an abandoned build is discarded.
 - **2026-12-11 (D8)**: Measured about 830 bytes of stack per slice level and about 850 per interface level, so the docs say about 1 KiB per level and recommend a 16 MiB thread (tested at exactly 10,000 levels). A new thread's default stack on this Linux machine was 8 MiB (about 8,500 levels).
 - **2026-12-11 (D2)**: `GobInterface` rejects an empty name (on the wire that is a nil interface), and is rejected anywhere but an interface slot. A `null` value sends the type's zero value, as Go's singleton encoding does.
 - **2026-12-11 (D10)**: `<Version>0.1.0</Version>` goes in both the library and generator `.csproj`, not a `Directory.Build.props`, so nothing else in a consumer's tree is affected.
-- **2026-08-20**: `GobEncoder.RegisterCodec<T>` wraps external codecs in `CodecEncoderAdapter<T>` so public `IGobCodec<T>` implementations can encode, not just the built-ins that implement the internal `ICodecObjectEncoder`. Applied (after being surfaced under Discovered work) because the harmonized `custom-marshaler` snippet needs a C#-side round-trip. Constructor-passed codecs intentionally keep the old behaviour.
+- **2026-12-11 (D-4)**: The fix is in the code, not the docs: encoding `DateTimeOffset` as `time.Time` needs constructor codecs to work. `IGobCodec` gains `ValueType`, `DecodeObject` and `EncodeObject`, implemented by default in `IGobCodec<T>`; `TimeCodec` overrides `DecodeObject` to return null for an unrepresentable time, so the decoder keeps the `GobEncoded`. The encoder also checks that a codec's kind matches the schema field's and that the value is the codec's `ValueType`, reporting either as `GobEncodeException` (before, a wrong type was an `InvalidCastException`).
+- **2026-12-11 (P1)**: Destination-type codec selection also covers a top-level `Decode<T>()` (`Decode<DateTimeOffset>()` of Go's `Encode(&t)`, which arrives unnamed), not only `Poco.Populate`: the closest faithful extension, since the spec's rule needs only a target type. Candidates are codecs whose kind equals the blob's and whose `ValueType` equals the target after `Nullable`, deduplicated by reference (one codec registered under two names is one candidate).
+- **2026-12-11 (P5)**: `GobObject.GoName` is an init property, null outside interfaces. `GobEncoder.Register(goName, schema)` keys by the schema's name and rejects an empty name. The fixture generator re-executes itself for `gob.Register(&Point{})` (`*main.Point`) and for the threshold streams, since Go allows one registered name per type per process and caches type names process-wide.
+- **2026-12-11 (P3)**: The option is the per-byte rate (`ZeroValueBudget`, an init property and a `Gob.Decode` parameter), on a fixed 1 Mi floor. `long.MaxValue` skips the check without arithmetic, other large rates saturate, 0 is the floor alone, negative is `ArgumentOutOfRangeException`. Bytes counted are message bodies, without length prefixes, as in pygob and gobts. N = 5,156: 1,048,576 + 64 × (13 + 2,612 + (N + 6)) ≥ 300 N holds up to N = 5,156.6.
+- **2026-12-11 (D-2)**: `GobSchema.For(Type)` returns the generated schema too (it was reflection only), and `For<T>()` drops its `class` constraint so structs work. The generated part names the type with its own keyword (`record struct`, `interface` for a container) and type parameters; hint names carry the arity (`Pair_2`).
+- **2026-12-11 (D-5..D-7)**: The spec accepts D-5, D-6 and D-7 without defining them. They were taken as the reviewer's remaining gobdotnet items: GOB001 documented as the warning it is (the severity stays, so a silent reflection fallback is visible and suppressible), docs/06's `../external/gobdotnet` path and containing types of any kind (fixed in the generator too), one description of arrays everywhere, and `git add .gitmodules external/gobdotnet` in the submodule install.
+- **2026-12-11 (D-3)**: `DocExamplesTests` compiles whole programs (blocks that start with `using GobDotNet;`) and the type declarations of other blocks, with the generator. Fragments that use undeclared variables (`stream`, `bytes`) are not compiled; the `:::examples` snippets beside them run as tests.
+- **2026-08-20** (superseded by D-4, 2026-12-11): `GobEncoder.RegisterCodec<T>` wraps external codecs in `CodecEncoderAdapter<T>` so public `IGobCodec<T>` implementations can encode, not just the built-ins that implement the internal `ICodecObjectEncoder`. Applied (after being surfaced under Discovered work) because the harmonized `custom-marshaler` snippet needs a C#-side round-trip. Constructor-passed codecs intentionally keep the old behaviour.
 
 ---
 
@@ -329,6 +346,14 @@ _(empty — all phases complete)_
 - Verified: `dotnet test` 299 passed / 0 failed / 0 skipped, including all 17 go_verify tests; snippet markers audited (16 start/end pairs, no duplicate topics; all referenced from docs/ and all docs references resolve)
 - Partial / blocked: none
 - Next session: CI/CD pipeline setup or NuGet package prep
+
+### 2026-12-11 (Session 13)
+- **Summary of changes:** the round-2 review (spec_round2.md over triage.md), in the order D-4, P1, D-1/P5, then the rest. User codecs work through constructors; unnamed marshaler values decode by destination type; structs from interfaces keep their Go name and `Register` is used; the zero-value budget is an option with a threshold shared with pygob and gobts; the generator emits only the schema, with the declaration's own keyword; doc examples compile and are tested; the overview states its limits and links gobspect and the sister ports; file links; no em-dashes.
+- Completed: `b5a8761` (D-4), `5ab7d4f` (P1), `421873c` (D-1, P5), `39d9fda` (P3, P4), `ce37873` (D-3), `693a4a2` (D-2, (b), D-5..D-7), `7f18afa` (P2, P6), `6b729e7` (P7), `3cac18d` (collection names), and this commit (CHANGELOG, PROGRESS). P8 needed no code: the decoder already applied a codec only to its own kind; the encoder now checks it too (D-4).
+- New fixtures (generator, deterministic): `unnamed_marshalers`, `time_pointer_toplevel`, `interface_point_slice`, `interface_pointer_name`, `zero_value_budget_fits`, `zero_value_budget_exceeds`. New go_verify cases: `unnamed_marshalers`, `interface_point_slice`, `interface_pointer_name`. New test files: `UnnamedMarshalerTests.cs`, `GoNameTests.cs`, `DocExamplesTests.cs`; `FieldBudgetTests.cs` became `ZeroValueBudgetTests.cs`.
+- Verified: `dotnet test GobDotNet.slnx` 584 passed / 0 failed / 0 skipped, 39 of them go_verify; no new build warnings; regenerating the fixtures changes nothing; the threshold fixtures match pygob's and gobts's with `cmp`. Snippet markers and topic ids untouched.
+- Partial / blocked: none. Notes under "Discovered work, Session 13".
+- Next session: CI/CD.
 
 ### 2026-12-11 (Session 12)
 - **Summary of changes:** the cross-port decisions D1 to D10, in the order D9, D5, D7, D6, D3, D1, D8, D2, D10. Recursive classes encode; marshaler values keep their kind and round-trip, with or without codecs; `TimeCodec` is exact and falls back to `GobEncoded` for times a `DateTimeOffset` cannot hold; registered classes convert or reject each field instead of skipping mismatches; nil interface map keys are `GobNil.Value`; invalid UTF-8 is an error unless `StringErrors = Replace`; one field budget per decoder bounds zero-value amplification; the stack error says how to decode deeper; `GobInterface` puts any value in an interface; version 0.1.0 with a CHANGELOG and tag-based install docs.
