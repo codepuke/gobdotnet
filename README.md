@@ -617,7 +617,7 @@ Measured on Apple M3 Max, .NET 10.0.5, BenchmarkDotNet short job. Compared again
 - **Zero-valued fields are omitted on the wire.** The decoder pre-populates all fields with zero values before the delta loop.
 - **The `partial` modifier is optional but recommended.** Without it, schema field order is inferred from `MetadataToken`, which matches source order on current .NET runtimes but is not ECMA-guaranteed.
 - **Nested struct fields are unwrapped.** A nested struct value is raw delta-encoded bytes: no type def, no byte-count prefix.
-- **Collection wire types use empty `CommonType.Name`.** The `Id` field arrives with delta=2 (skipping the absent `Name`).
+- **gobdotnet writes collection wire types with an empty `CommonType.Name`,** so the `Id` field goes with delta=2 (skipping the absent `Name`). Go accepts that; Go itself names them by their Go syntax (`"map[string]int"`, `"[]int"`), and the decoder ignores the name.
 - **Top-level non-struct values use a singleton wrapper.** The payload is `0x00 encoded_value`.
 - **Float bytes are reversed.** Go's float encoding is byte-reversed IEEE 754, then encoded as unsigned int.
 

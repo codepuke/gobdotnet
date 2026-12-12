@@ -28,8 +28,10 @@ the whole point. These are the details that most often surprise people.
   is the struct terminator.
 - **Nested struct fields are unwrapped:** no type definition, no byte-count prefix,
   just raw delta-encoded bytes.
-- **Collection wire types carry an empty `CommonType.Name`,** so the `Id` field arrives
-  with delta=2, skipping the absent name.
+- **gobdotnet writes collection wire types with an empty `CommonType.Name`,** so the
+  `Id` field goes with delta=2, skipping the absent name. Go accepts that. Go itself
+  names them by their Go syntax (`"map[string]int"`, `"[]int"`, `"[2]int"`), and the
+  decoder reads and ignores the name.
 - **Top-level non-struct values use a singleton wrapper:** the payload is
   `0x00` followed by the encoded value.
 - **Float bytes are reversed.** Go encodes floats as byte-reversed IEEE 754, then as an
