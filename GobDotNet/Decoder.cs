@@ -416,7 +416,7 @@ public sealed class GobDecoder
 
         string typeName = wt.Common.Name;
         if (_typeMap.TryGetValue(typeName, out var csType))
-            return Poco.Populate(csType,
+            return Poco.Create(csType,
                 fields.Select((v, i) => new KeyValuePair<string, object?>(template.Index.Names[i], v)),
                 _codecs.Values);
 

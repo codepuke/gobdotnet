@@ -138,22 +138,29 @@ public sealed class GobSchema
     /// The schema of a <c>[GobStruct]</c> type: the one the source generator emitted
     /// for a <c>partial</c> type, or else one derived by reflection.
     /// </summary>
-    public static GobSchema For<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.NonPublicProperties)] T>() => For(typeof(T));
+    public static GobSchema For<T>() => For(typeof(T));
 
     /// <summary>
     /// The schema of a <c>[GobStruct]</c> type: the one the source generator emitted
     /// for a <c>partial</c> type, or else one derived by reflection. A type that leads
     /// back to itself through its properties, directly (<c>Node? Next</c>) or through
     /// other types, gets a schema that refers to itself, as Go's
-    /// <c>type Node struct { Next *Node }</c> does on the wire.
+    /// <c>type Node struct { Next *Node }</c> does on the wire. In an app that turns
+    /// reflection off (trimmed or NativeAOT; see the docs on the source generator), a
+    /// type with no generated schema throws <see cref="GobEncodeException"/>.
     /// </summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2070",
-        Justification = "Reflection path for [GobStruct] types, whose properties the encoder and decoder " +
-                        "also reach by reflection; trimmed and NativeAOT apps use GobObject and explicit schemas.")]
     public static GobSchema For(Type t)
     {
         ArgumentNullException.ThrowIfNull(t);
+        if (!GobReflection.IsEnabled || GobReflection.OffForThisThread)
+            throw GobReflection.EncodeDisabled(t, "describe");
+        return ByReflection(t);
+    }
+
+    [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
+    [RequiresDynamicCode(GobReflection.RequiresDynamicCodeMessage)]
+    private static GobSchema ByReflection(Type t)
+    {
         // Source generator path: the __GobSchema property emitted at compile time. A
         // type that only inherits IGobStructGenerated has none of its own.
         if (typeof(IGobStructGenerated).IsAssignableFrom(t)
@@ -168,6 +175,8 @@ public sealed class GobSchema
     /// are derived, so a property that leads back to a type still being derived refers
     /// to that type's schema instead of recursing forever.
     /// </summary>
+    [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
+    [RequiresDynamicCode(GobReflection.RequiresDynamicCodeMessage)]
     internal static GobSchema Derive(Type t, Dictionary<Type, GobSchema> derived)
     {
         if (derived.TryGetValue(t, out var known)) return known;
@@ -613,8 +622,7 @@ internal static class GobFieldTypeHelper
     /// <c>[GobField(Ignore = true)]</c>, ordered by <c>[GobField(Order = N)]</c> when
     /// given, else by declaration.
     /// </summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2070",
-        Justification = "Reflection path for [GobStruct] types; trimmed and NativeAOT apps use GobObject and explicit schemas.")]
+    [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
     internal static IReadOnlyList<(string Name, PropertyInfo Property)> GobProperties(Type t)
     {
         var props = t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
@@ -674,7 +682,11 @@ internal static class GobFieldTypeHelper
         }
 
         if (t.GetCustomAttribute<GobStructAttribute>() != null)
+        {
+            if (!GobReflection.IsEnabled || GobReflection.OffForThisThread)
+                throw GobReflection.EncodeDisabled(t, "describe");
             return GobFieldType.StructOf(GobSchema.Derive(t, derived));
+        }
 
         throw new GobEncodeException($"Unsupported type for gob encoding: {t.FullName}");
     }

@@ -10,23 +10,39 @@ namespace GobDotNet;
 /// Reads and writes the properties of plain C# classes by Go field name: the encoder
 /// reads a <c>[GobStruct]</c> instance's fields through it, and the decoder fills a
 /// class registered with <see cref="GobDecoder.Register{T}"/>, converting each decoded
-/// value to its property's type. This is the reflection path; it is not NativeAOT-safe.
+/// value to its property's type. This is the reflection path, which trimming can break
+/// and NativeAOT cannot run: its entry points, <see cref="GetterFor"/> and
+/// <see cref="Create"/>, throw when <see cref="GobReflection.IsEnabled"/> is off.
 /// A marshaled value the decoder could not decode by name (Go sends some unnamed)
 /// converts with the one codec of its kind whose <see cref="IGobCodec.ValueType"/> is
 /// the property's type.
 /// </summary>
 internal static class Poco
 {
-    private const string ReflectionJustification =
-        "Reflection fallback path for plain C# classes. AOT users decode to GobObject " +
-        "and get schemas from the source generator.";
-
     private static readonly ConcurrentDictionary<Type, Dictionary<string, PropertyInfo>> s_properties = new();
+
+    /// <summary>Reads an instance's fields by Go name, or throws if the reflection path is off.</summary>
+    internal static Func<string, object?> GetterFor(object instance)
+    {
+        if (!GobReflection.IsEnabled || GobReflection.OffForThisThread)
+            throw GobReflection.EncodeDisabled(instance.GetType());
+        return FieldGetter(instance);
+    }
+
+    /// <summary>Creates and fills an instance (see <see cref="Populate"/>), or throws if the reflection path is off.</summary>
+    internal static object Create(Type type, IEnumerable<KeyValuePair<string, object?>> fields,
+        IReadOnlyCollection<IGobCodec> codecs)
+    {
+        if (!GobReflection.IsEnabled || GobReflection.OffForThisThread)
+            throw GobReflection.DecodeDisabled(type);
+        return Populate(type, fields, codecs);
+    }
 
     /// <summary>
     /// A class's wire properties by Go field name, honouring <c>[GobField(Name)]</c>
     /// and <c>[GobField(Ignore)]</c>.
     /// </summary>
+    [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
     internal static Dictionary<string, PropertyInfo> PropertiesByGoName(Type type) =>
         s_properties.GetOrAdd(type, static t =>
         {
@@ -37,6 +53,7 @@ internal static class Poco
         });
 
     /// <summary>Reads an instance's field by Go name; a name with no property reads as null.</summary>
+    [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
     internal static Func<string, object?> FieldGetter(object instance)
     {
         var props = PropertiesByGoName(instance.GetType());
@@ -51,7 +68,8 @@ internal static class Poco
     /// naming the property and both types. <paramref name="codecs"/> are the
     /// decoder's, for marshaled values (see <see cref="TryDecodeMarshaled"/>).
     /// </summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = ReflectionJustification)]
+    [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
+    [RequiresDynamicCode(GobReflection.RequiresDynamicCodeMessage)]
     internal static object Populate(Type type, IEnumerable<KeyValuePair<string, object?>> fields,
         IReadOnlyCollection<IGobCodec> codecs)
     {
@@ -87,10 +105,8 @@ internal static class Poco
     /// dictionaries, a <see cref="GobObject"/> to a class, element by element, and a
     /// <see cref="GobEncoded"/> through the codec that produces the target type.
     /// </summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2062", Justification = ReflectionJustification)]
-    [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = ReflectionJustification)]
-    [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = ReflectionJustification)]
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = ReflectionJustification)]
+    [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
+    [RequiresDynamicCode(GobReflection.RequiresDynamicCodeMessage)]
     private static bool TryConvert(object? value, Type target, IReadOnlyCollection<IGobCodec> codecs,
         out object? result, out string? why)
     {
@@ -212,9 +228,8 @@ internal static class Poco
         return true;
     }
 
-    [UnconditionalSuppressMessage("Trimming", "IL2062", Justification = ReflectionJustification)]
-    [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = ReflectionJustification)]
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = ReflectionJustification)]
+    [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
+    [RequiresDynamicCode(GobReflection.RequiresDynamicCodeMessage)]
     private static bool TryConvertList(IList items, Type target, IReadOnlyCollection<IGobCodec> codecs,
         out object? result, out string? why)
     {
@@ -254,8 +269,8 @@ internal static class Poco
         return true;
     }
 
-    [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = ReflectionJustification)]
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = ReflectionJustification)]
+    [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
+    [RequiresDynamicCode(GobReflection.RequiresDynamicCodeMessage)]
     private static bool TryConvertMap(Dictionary<object, object?> map, Type target, IReadOnlyCollection<IGobCodec> codecs,
         out object? result, out string? why)
     {

@@ -215,13 +215,14 @@ public sealed class GobEncoder
         if (structAttr != null && value != null)
         {
             var schema = GobSchema.For(declaredType);
-            EncodeStructValue(schema, Poco.FieldGetter(value));
+            EncodeStructValue(schema, Poco.GetterFor(value));
             return;
         }
 
         // Codec/marshaler types (DateTimeOffset, Guid, etc.)
         GobFieldType? mft = null;
-        try { mft = GobFieldTypeHelper.FromCSharpType(declaredType); } catch { }
+        try { mft = GobFieldTypeHelper.FromCSharpType(declaredType); }
+        catch (Exception ex) when (!GobReflection.IsDisabledError(ex)) { }
         if (mft is MarshalerFieldType mf)
         {
             EncodeMarshalerTopLevel(mf, value);
@@ -247,7 +248,7 @@ public sealed class GobEncoder
     {
         GobFieldType? ft = null;
         try { ft = GobFieldTypeHelper.FromCSharpType(declaredType); }
-        catch { return false; }
+        catch (Exception ex) when (!GobReflection.IsDisabledError(ex)) { return false; }
 
         if (ft is SliceType sl)
         {
@@ -813,6 +814,6 @@ public sealed class GobEncoder
         GobObject go => name => go.TryGetValue(name, out var v) ? v : null,
         IDictionary<string, object?> dict => name => dict.TryGetValue(name, out var v) ? v : null,
         null => _ => null,
-        _ => Poco.FieldGetter(container)
+        _ => Poco.GetterFor(container)
     };
 }
