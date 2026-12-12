@@ -65,6 +65,51 @@ public sealed class GobEncoder
         }
     }
 
+    /// <summary>
+    /// Writes <paramref name="value"/> as a top-level value of the Go type
+    /// <paramref name="type"/> describes: a scalar, a <see cref="GobFieldType.SliceOf(GobFieldType)"/>,
+    /// <see cref="GobFieldType.ArrayOf(GobFieldType, int)"/> or
+    /// <see cref="GobFieldType.MapOf(GobFieldType, GobFieldType)"/>, a
+    /// <see cref="GobFieldType.StructOf"/>, a marshaler or semantic type, or
+    /// <see cref="GobFieldType.Interface"/> for a top-level interface value. This is
+    /// how a value whose C# type does not say which Go type it is goes out: a decoded
+    /// top-level Go array (an <c>object?[]</c>), say, as
+    /// <c>Encode(arr, GobFieldType.ArrayOf(GobFieldType.Int, 3))</c>, or a decoded
+    /// <c>List&lt;object?&gt;</c> as <c>Encode(list, GobFieldType.SliceOf(GobFieldType.Int))</c>.
+    /// A struct's value is a <see cref="GobObject"/>, an
+    /// <see cref="IDictionary{TKey, TValue}"/> of fields or a <c>[GobStruct]</c>
+    /// instance; every other value goes in the singleton wrapper, as Go writes it.
+    /// </summary>
+    public void Encode(object? value, GobFieldType type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        lock (_lock)
+        {
+            ResetSinks();
+            switch (type)
+            {
+                case PrimitiveType { BootstrapId: BootstrapTypeIds.Interface }:
+                    EncodeTopLevelInterface(value);
+                    break;
+                case StructType st:
+                    if (value is GobInterface iface)
+                        throw new GobEncodeException(
+                            $"The GobInterface {iface.GoName} is an interface value: encode it with " +
+                            "GobFieldType.Interface, or on its own.");
+                    EncodeStructValue(st.Schema, MakeFieldGetter(value));
+                    break;
+                default:
+                    int typeId = GetOrAllocateTypeId(type);
+                    EmitValueMessage(typeId, w =>
+                    {
+                        w.WriteUInt(0); // singleton wrapper
+                        EncodeFieldValue(type, value, w);
+                    });
+                    break;
+            }
+        }
+    }
+
     // An exception can abandon an encode inside an interface value; start the next
     // one at the top level, as encoding/gob drops its leftover nested writers.
     private void ResetSinks()
@@ -123,11 +168,7 @@ public sealed class GobEncoder
         // type's ID, the singleton wrapper, then the interface value itself.
         if (value is GobInterface iface)
         {
-            EmitValueMessage(BootstrapTypeIds.Interface, w =>
-            {
-                w.WriteUInt(0);
-                EncodeInterfaceValue(iface, w);
-            });
+            EncodeTopLevelInterface(iface);
             return;
         }
 
@@ -176,6 +217,15 @@ public sealed class GobEncoder
 
         throw new GobEncodeException($"Cannot encode type {declaredType.FullName} as top-level gob value.");
     }
+
+    // A top-level interface value: the interface type's ID, the singleton wrapper, then
+    // the interface value itself.
+    private void EncodeTopLevelInterface(object? value) =>
+        EmitValueMessage(BootstrapTypeIds.Interface, w =>
+        {
+            w.WriteUInt(0);
+            EncodeInterfaceValue(value, w);
+        });
 
     private bool TryEncodeTopLevelCollection(object? value, Type declaredType)
     {

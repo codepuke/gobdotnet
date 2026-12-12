@@ -39,6 +39,33 @@ is `0x00` followed by the encoded value.
 > Go's map iteration order is non-deterministic, so gob output containing a map is not
 > byte-stable. Compare decoded values structurally, never byte-for-byte.
 
+## Top-level values with their Go type
+
+`Encode(value)` works the Go type out from the C# type, which a decoded top-level
+collection does not carry: Go's `[3]int` decodes to an `object?[]`, `[]int` to a
+`List<object?>` and `map[string]int` to a `Dictionary<object, object?>`. Give the
+type to send it back as Go sent it, with `GobEncoder.Encode(value, type)` or
+`Gob.Encode(value, type)`:
+
+```csharp
+using GobDotNet;
+
+// What Go's Encode([3]int{10, 20, 30}) sends, decoded: an object?[] of 3 elements.
+var array = GobFieldType.ArrayOf(GobFieldType.Int, 3);
+object? decoded = Gob.Decode(Gob.Encode(new long[] { 10, 20, 30 }, array));
+
+// Its C# type says nothing of the Go type, so name the type to encode it again.
+byte[] again = Gob.Encode(decoded, array);
+Console.WriteLine(Convert.ToHexString(again));
+```
+
+The type can be any `GobFieldType`: a scalar, `SliceOf`, `ArrayOf`, `MapOf`,
+`StructOf` (with a `GobObject`, a dictionary of fields or a `[GobStruct]` instance),
+a marshaler or semantic type, or `GobFieldType.Interface` for a top-level interface
+value. An array inside a decoded struct needs none of this: the struct's schema says
+`ArrayOf`, so it re-encodes as an array as it is. A C# array property derives as a
+slice.
+
 ## Nested structs
 
 A nested struct field is *unwrapped* on the wire: no type definition, no byte-count

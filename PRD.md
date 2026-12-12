@@ -542,6 +542,12 @@ public sealed class GobEncoder
     /// <summary>Encode a plain dictionary using an explicit schema.</summary>
     public void Encode(IDictionary<string, object?> value, GobSchema schema);
 
+    /// <summary>Encode a top-level value of the Go type a GobFieldType describes: a
+    /// scalar, SliceOf/ArrayOf/MapOf, StructOf, a marshaler or semantic type, or
+    /// Interface for a top-level interface value. For values whose C# type does not
+    /// say which Go type they are, such as a decoded top-level array (object?[]).</summary>
+    public void Encode(object? value, GobFieldType type);
+
     /// <summary>
     /// Name the Go type a struct goes into an interface under. goName is the name Go
     /// registered the type with (e.g. "main.Point" for gob.Register(Point{})), which is
@@ -633,6 +639,10 @@ public static class Gob
 
     /// <summary>Encode dict + schema to byte array.</summary>
     public static byte[] Encode(IDictionary<string, object?> value, GobSchema schema,
+        IReadOnlyDictionary<string, IGobCodec>? codecs = null);
+
+    /// <summary>Encode a top-level value of the described Go type to a byte array.</summary>
+    public static byte[] Encode(object? value, GobFieldType type,
         IReadOnlyDictionary<string, IGobCodec>? codecs = null);
 
     /// <summary>Decode first value from byte array.
@@ -1467,7 +1477,7 @@ Documented limitations (equivalent to those in the Python port plus C#-specific 
 - **`interface{}` encoding requires type registration.** For Go→C# decoding, `Register()` is not needed: the gob stream embeds inline type definitions, and a struct decoded from an interface keeps its Go name as `GobObject.GoName`. For C#→Go encoding of interface fields, call `encoder.Register(goName, schema)` so the encoder sends the name Go registered (`"main.Point"`) rather than the bare schema name. Nothing is registered automatically, `[GobStruct]` classes included.
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model pointers.
 - **No channel, function, or unexported fields.** Go's `encoding/gob` rejects these; gobdotnet follows suit.
-- **Array length not preserved on decoded values.** Go `[3]int` decodes to `T[]` of 3 elements; fixed-length annotation is lost (re-encoding with the correct schema restores it).
+- **A top-level array needs its type to re-encode.** Go `[3]int` sent on its own decodes to an `object?[]` of 3 elements, whose C# type does not say it was an array; `GobEncoder.Encode(value, GobFieldType)` (and `Gob.Encode(value, type)`) writes a top-level value of any described type. An array inside a decoded struct keeps `ArrayOf` in the struct's schema and re-encodes as an array with no help.
 - **Map ordering.** Go map iteration order is random; byte-level comparison of map-containing gob streams is unreliable. Decode and compare values instead.
 - **64-bit integers only.** `BigInteger` is not supported as a `[GobStruct]` property type and throws `GobEncodeException` at schema derivation. This is fail-loud, not silent truncation.
 - **`time.Duration` decodes to `TimeSpan` with 100ns precision.** Go nanoseconds below the .NET tick (100ns) are truncated.

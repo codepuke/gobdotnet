@@ -76,7 +76,7 @@ re-encodes to what Go sent.
 | `string` | `string` | |
 | `[]byte` | `byte[]` | |
 | `[]T` | `List<T>` or `T[]` | Decodes as `List<object?>`; any `IEnumerable<T>` encodes |
-| `[N]T` | `object?[]` of length N; encode via `GobFieldType.ArrayOf` | Exactly N elements. An absent field (Go omits only a nil `*[N]T`) decodes to null, like an absent struct field. A C# array property derives as a slice |
+| `[N]T` | `object?[]` of length N; encode via `GobFieldType.ArrayOf` | Exactly N elements. An absent field (Go omits only a nil `*[N]T`) decodes to null, like an absent struct field. A decoded struct re-encodes its arrays as arrays; a top-level one needs `Encode(arr, GobFieldType.ArrayOf(...))`. A C# array property derives as a slice |
 | `map[K]V` | `Dictionary<K, V>` | Decodes as `Dictionary<object, object?>` |
 | `struct` | `[GobStruct]` POCO or `GobObject` | POCO requires registration |
 | `interface{}` | `object?` | Concrete value embedded; structs become `GobObject` |

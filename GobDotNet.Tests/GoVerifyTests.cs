@@ -677,6 +677,24 @@ public class GoVerifyTests
         AssertSameJson(Normalize(SidecarValue(fixture)), Normalize(result));
     }
 
+    // ── Top-level values with their Go type ─────────────────────────────────
+
+    [SkippableTheory]
+    [MemberData(nameof(TypedEncodeTests.GoCollections), MemberType = typeof(TypedEncodeTests))]
+    public void GoVerify_TopLevelCollections_ReencodedWithTheirType(string fixture, GobFieldType type)
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // Go's top-level [3]int, []int and map[string]int decode to object?[],
+        // List<object?> and Dictionary<object, object?>; given their type, they go back
+        // as Go sent them, and Go reads each into its own type.
+        var decoded = Gob.Decode(Fixture(fixture));
+
+        var result = RunGoVerify(fixture, Gob.Encode(decoded, type));
+
+        AssertSameJson(Normalize(SidecarValue(fixture)), Normalize(result));
+    }
+
     private static byte[] Fixture(string name) =>
         File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", name + ".gob"));
 

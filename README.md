@@ -204,7 +204,7 @@ A registered class gets each field by Go field name (`[GobField(Name)]` honoured
 | `string` | `string` | Must be valid UTF-8 unless `StringErrors` is `Replace` |
 | `[]byte` | `byte[]` | |
 | `[]T` | `List<T>` or `T[]` | Decoded as `List<object?>`; any `IEnumerable<T>` encodes |
-| `[N]T` | `object?[]` of length N; encode via `GobFieldType.ArrayOf` | Exactly N elements. An absent field (Go omits only a nil `*[N]T`) decodes to null, like an absent struct field. A C# array property derives as a slice |
+| `[N]T` | `object?[]` of length N; encode via `GobFieldType.ArrayOf` | Exactly N elements. An absent field (Go omits only a nil `*[N]T`) decodes to null, like an absent struct field. A decoded struct re-encodes its arrays as arrays; a top-level one needs `Encode(arr, GobFieldType.ArrayOf(...))`. A C# array property derives as a slice |
 | `map[K]V` | `Dictionary<K, V>` | Decoded as `Dictionary<object, object?>` |
 | `struct` | `[GobStruct]` POCO or `GobObject` | POCO requires registration |
 | `interface{}` | `object?` | Concrete value embedded; structs become `GobObject` |
@@ -630,7 +630,7 @@ Measured on Apple M3 Max, .NET 10.0.5, BenchmarkDotNet short job. Compared again
 - **Map keys use .NET equality.** Every map decodes to `Dictionary<object, object?>`, so Go keys that are distinct in Go but equal in .NET collapse into one entry, holding the value read last: integers of different Go types with the same value in a `map[any]V` (`int(1)` and `int64(1)` both decode to `1L`), and NaN keys, which Go keeps apart because NaN never equals itself. Struct and array keys decode to `GobObject` and `object?[]`, which compare by reference, so finding one by value means iterating.
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model them.
 - **No `BigInteger`.** Throws `GobEncodeException` at schema derivation: fail loud.
-- **Arrays need a schema to encode.** Go `[3]int` decodes to an `object?[]` of length 3 (a slice decodes to `List<object?>`), but the element type is not kept, and a C# array property derives as a slice. To send a Go array, describe the field as `GobFieldType.ArrayOf(GobFieldType.Int, length: 3)`.
+- **A top-level Go array decodes to `object?[]`, which needs its type to encode.** Go's `[3]int` sent on its own decodes to an `object?[]` of 3 elements (a slice to `List<object?>`, a map to `Dictionary<object, object?>`), whose C# type does not say which Go type it was: encode it with `enc.Encode(arr, GobFieldType.ArrayOf(GobFieldType.Int, 3))` (see [Encoding](docs/03-encoding.md#top-level-values-with-their-go-type)). An array inside a decoded struct keeps its type in the struct's schema (`ArrayOf`), so it re-encodes as an array with no help. A C# array property derives as a slice.
 - **`time.Duration` precision.** `TimeSpan` has 100 ns tick precision; sub-tick nanoseconds are truncated on decode.
 - **`time.Time` values `DateTimeOffset` cannot hold** (years outside 1 to 9999, offsets beyond ±14 hours or not in whole minutes) decode as `GobEncoded`, which re-encodes unchanged.
 - **Zone name loss.** Go's IANA zone name does not survive a round-trip through `DateTimeOffset`.

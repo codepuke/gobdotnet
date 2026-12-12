@@ -27,6 +27,20 @@ public static class Gob
     }
 
     /// <summary>
+    /// Encodes <paramref name="value"/> as a top-level value of the Go type
+    /// <paramref name="type"/> describes; see <see cref="GobEncoder.Encode(object?, GobFieldType)"/>.
+    /// </summary>
+    public static byte[] Encode(object? value, GobFieldType type,
+        IReadOnlyDictionary<string, IGobCodec>? codecs = null)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        var ms = new MemoryStream();
+        var encoder = new GobEncoder(ms, codecs);
+        encoder.Encode(value, type);
+        return ms.ToArray();
+    }
+
+    /// <summary>
     /// Decodes the first value in <paramref name="data"/>. A string that is not valid
     /// UTF-8 throws <see cref="GobDecodeException"/> unless
     /// <paramref name="stringErrors"/> is <see cref="GobStringErrors.Replace"/>.
