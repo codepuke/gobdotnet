@@ -185,7 +185,7 @@ Our codec registry keys use the unqualified form to match Go's wire convention.
 | `string` | `string` | |
 | `[]byte` | `byte[]` | |
 | `[]T` | `List<T>` or `T[]` | Decoded as `List<T>`; encoded from any `IEnumerable<T>` |
-| `[N]T` | `T[]` | Fixed-length array; length not preserved in decoded value |
+| `[N]T` | `T[]` | Decoded as an `object?[]` of exactly N elements; an absent field (Go omits only a nil `*[N]T`) decodes to null, like an absent struct field |
 | `map[K]V` | `Dictionary<TKey, TValue>` | Decoded as `Dictionary<object, object?>`; a nil interface key becomes `GobNil.Value` |
 | `struct` | Attributed POCO or `GobObject` | `[GobStruct("TypeName")]` for encoding; decoded to POCO if registered |
 | `interface{}` | `object?` | Decoded inner value; structs become `GobObject` or registered POCO |
@@ -1043,7 +1043,7 @@ _outerWriter.WriteRaw(payload);
 - String: `WriteString`; Bytes: `WriteBytes`.
 - Nested struct: `EncodeStructPayload(...)` (unwrapped, no type-def emission here).
 - Slice: `WriteUInt(count)` + each element.
-- Array: same as slice (length not transmitted).
+- Array: `WriteUInt(count)` + each element, like a slice, but the count must equal the type's length wherever the array goes (Go rejects any other: "length mismatch in decodeArray"); any other count, null outside a struct field included, throws `GobEncodeException`.
 - Map: `WriteUInt(count)` + each key-value pair.
 - Interface: `EncodeInterfaceValue(value, writer)` — in struct fields, slice and map
   elements alike; a nil element is an empty name.
@@ -1084,7 +1084,7 @@ fields are known, still ahead of the value.
 - `byte[]` → empty array.
 - `Complex` → `Complex.Zero`.
 - `TimeSpan` → `TimeSpan.Zero`.
-- Collections → empty; structs → never zero.
+- Slices and maps → empty; structs and arrays → never zero (Go sends a struct or array field whenever it exists; only null is omitted).
 
 **CommonType empty-name shortcut:**
 When encoding slice/array/map wire types, `CommonType.Name` is empty (zero value) — omit it entirely, encode `Id` field with delta=2 (skipping field 0).

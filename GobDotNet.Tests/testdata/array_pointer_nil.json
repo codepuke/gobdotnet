@@ -1,0 +1,8 @@
+{
+  "type": "struct",
+  "value": {
+    "A": null,
+    "B": 7,
+    "gob_type": "PtrArray"
+  }
+}

@@ -168,6 +168,19 @@ type TwoMaps struct {
 	MB map[string]B2
 }
 
+// PtrArray's array field is a pointer, which Go omits when nil: the only way
+// an array field is absent from a stream Go writes.
+type PtrArray struct {
+	A *[3]int
+	B int
+}
+
+// ValArray's array field Go always sends, all-zero included.
+type ValArray struct {
+	A [3]int
+	B int
+}
+
 // eventJSON is an Event's sidecar: the time as Go formats it, with its offset in
 // seconds east of UTC, and the UUID as a string.
 func eventJSON(e Event) M {
@@ -724,6 +737,17 @@ func main() {
 
 	// --- Fixtures each written by a fresh process (see genFresh) ---
 
+	// Array fields: absent (a nil *[3]int), a pointer to a zero array, an
+	// all-zero array value, and an array value.
+	genFresh(dir, "array_pointer_nil", nil, M{"type": "struct",
+		"value": M{"gob_type": "PtrArray", "A": nil, "B": 7}})
+	genFresh(dir, "array_pointer_zero", nil, M{"type": "struct",
+		"value": M{"gob_type": "PtrArray", "A": []int{0, 0, 0}, "B": 7}})
+	genFresh(dir, "array_value_zero", nil, M{"type": "struct",
+		"value": M{"gob_type": "ValArray", "A": []int{0, 0, 0}, "B": 7}})
+	genFresh(dir, "array_field", nil, M{"type": "struct",
+		"value": M{"gob_type": "ValArray", "A": []int{1, 2, 3}, "B": 7}})
+
 	// Two struct types sent with an empty name, which an encoder must still
 	// tell apart.
 	genFresh(dir, "unnamed_struct_types", nil, M{
@@ -788,6 +812,14 @@ func encodeFresh(name string, e *gob.Encoder) {
 	switch name {
 	case "unnamed_struct_types":
 		must(e.Encode(TwoMaps{MA: map[string]A2{"x": {K: 1}}, MB: map[string]B2{"y": {L: "z"}}}))
+	case "array_pointer_nil":
+		must(e.Encode(PtrArray{B: 7}))
+	case "array_pointer_zero":
+		must(e.Encode(PtrArray{A: &[3]int{}, B: 7}))
+	case "array_value_zero":
+		must(e.Encode(ValArray{B: 7}))
+	case "array_field":
+		must(e.Encode(ValArray{A: [3]int{1, 2, 3}, B: 7}))
 	default:
 		log.Fatalf("fresh: unknown fixture %q", name)
 	}

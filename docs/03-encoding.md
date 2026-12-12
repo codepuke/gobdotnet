@@ -50,7 +50,10 @@ prefix, just raw delta-encoded bytes followed by the `0x00` terminator.
 
 Gob does not transmit zero-valued fields at all. The decoder pre-populates every field
 with its zero value before reading the delta stream, so what comes out matches what
-went in.
+went in. Struct and array fields are the exception: Go sends one whenever it exists,
+zero or not, so a struct or array field is absent only when Go had a nil pointer
+(`*Point`, `*[3]int`). It decodes to null, and null is omitted again when encoding, so
+Go reads the nil pointer back.
 
 :::examples zero-fields-omitted
 

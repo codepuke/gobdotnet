@@ -199,7 +199,7 @@ public sealed class GobEncoder
             EmitValueMessage(typeId, bw =>
             {
                 bw.WriteUInt(0); // singleton wrapper
-                EncodeArrayElements(ar.Elem, value, bw);
+                EncodeArrayElements(ar, value, bw);
             });
             return true;
         }
@@ -340,7 +340,7 @@ public sealed class GobEncoder
 
         if (ft is ArrayType ar)
         {
-            EncodeArrayElements(ar.Elem, value, writer);
+            EncodeArrayElements(ar, value, writer);
             return;
         }
 
@@ -364,13 +364,26 @@ public sealed class GobEncoder
             EncodeFieldValue(elemType, item, writer);
     }
 
-    private void EncodeArrayElements(GobFieldType elemType, object? value, GobWriter writer)
+    /// <summary>
+    /// Writes a Go array, which has exactly its type's length wherever it appears: Go
+    /// rejects any other count ("length mismatch in decodeArray"). A null array is
+    /// omitted from a struct, like any zero field (an absent <c>*[N]T</c> in Go);
+    /// anywhere else it is an error too.
+    /// </summary>
+    private void EncodeArrayElements(ArrayType ar, object? value, GobWriter writer)
     {
         EnsureStack();
+        if (value is not null and not IEnumerable)
+            throw new GobEncodeException(
+                $"A Go array of {ar.Length} elements needs a collection, not {value.GetType().Name}.");
         var items = ToObjectList(value);
+        if (value is null || items.Count != ar.Length)
+            throw new GobEncodeException(
+                $"A Go array of {ar.Length} elements cannot be written from " +
+                (value is null ? "null." : $"{items.Count} elements: its length is part of its type."));
         writer.WriteUInt((ulong)items.Count);
         foreach (var item in items)
-            EncodeFieldValue(elemType, item, writer);
+            EncodeFieldValue(ar.Elem, item, writer);
     }
 
     private void EncodeMapElements(MapType m, object? value, GobWriter writer)
@@ -690,7 +703,7 @@ public sealed class GobEncoder
         if (ft is MarshalerFieldType) return false; // marshaler values are never zero unless null
         if (ft is SliceType)  return value is ICollection col && col.Count == 0;
         if (ft is MapType)    return value is IDictionary d && d.Count == 0;
-        if (ft is ArrayType)  return false; // arrays are never zero
+        if (ft is ArrayType)  return false; // Go sends an array field even when all its elements are zero
         if (ft is StructType) return false; // structs are never zero
         return false;
     }

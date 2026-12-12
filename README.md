@@ -204,7 +204,7 @@ A registered class gets each field by Go field name (`[GobField(Name)]` honoured
 | `string` | `string` | Must be valid UTF-8 unless `StringErrors` is `Replace` |
 | `[]byte` | `byte[]` | |
 | `[]T` | `List<T>` or `T[]` | Decoded as `List<object?>`; any `IEnumerable<T>` encodes |
-| `[N]T` | `object?[]` of length N; encode via `GobFieldType.ArrayOf` | A C# array property derives as a slice |
+| `[N]T` | `object?[]` of length N; encode via `GobFieldType.ArrayOf` | Exactly N elements. An absent field (Go omits only a nil `*[N]T`) decodes to null, like an absent struct field. A C# array property derives as a slice |
 | `map[K]V` | `Dictionary<K, V>` | Decoded as `Dictionary<object, object?>` |
 | `struct` | `[GobStruct]` POCO or `GobObject` | POCO requires registration |
 | `interface{}` | `object?` | Concrete value embedded; structs become `GobObject` |

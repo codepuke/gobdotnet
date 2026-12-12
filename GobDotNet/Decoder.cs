@@ -593,7 +593,10 @@ public sealed class GobDecoder
     /// A struct type's zero value, built once: the field names and their positions,
     /// shared by every value of the type, and each field's zero. Immutable zeros are
     /// boxed once and copied by reference; a slice or map field gets a new, empty
-    /// collection in every value, since a caller may change it.
+    /// collection in every value, since a caller may change it. An absent struct or
+    /// array field is null: Go always sends a struct or array field it has, so only a
+    /// nil pointer (<c>*Point</c>, <c>*[3]int</c>) is absent, and null re-encodes as
+    /// absent, so Go reads the nil pointer back.
     /// </summary>
     private sealed class StructTemplate
     {
@@ -645,7 +648,6 @@ public sealed class GobDecoder
             PrimitiveType p when p.BootstrapId == BootstrapTypeIds.Complex => ZeroComplex,
             PrimitiveType p when p.BootstrapId == BootstrapTypeIds.String => "",
             PrimitiveType p when p.BootstrapId == BootstrapTypeIds.Bytes => Array.Empty<byte>(),
-            ArrayType => Array.Empty<object?>(),
             _ => null
         };
     }

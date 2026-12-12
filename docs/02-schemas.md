@@ -101,6 +101,12 @@ GobFieldType.Marshaler("Time", "gob")     // Go time.Time (implements GobEncoder
 GobFieldType.Marshaler("UUID", "binary")  // uuid.UUID (implements BinaryMarshaler)
 ```
 
+A Go array's length is part of its type, so a value for `ArrayOf(elem, length)` must
+have exactly `length` elements wherever it goes: a field, an element, a map key or
+value, an interface value or the top-level value. Any other count, empty included,
+throws `GobEncodeException`, since Go would reject the stream. A null array field is
+omitted, as Go omits a nil `*[N]T`.
+
 `GobSchema`, `GobFieldType`, `GobObject`, and `GobEncoded` are all immutable and safe
 to share across threads without synchronization.
 

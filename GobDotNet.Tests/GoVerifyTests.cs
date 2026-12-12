@@ -656,6 +656,27 @@ public class GoVerifyTests
         AssertSameJson(Normalize(SidecarValue("unnamed_struct_types")), Normalize(result));
     }
 
+    // ── Array fields ─────────────────────────────────────────────────────────
+
+    [SkippableTheory]
+    [InlineData("array_pointer_nil")]
+    [InlineData("array_pointer_zero")]
+    [InlineData("array_value_zero")]
+    [InlineData("array_field")]
+    public void GoVerify_ArrayFields_DecodedAndReencoded(string fixture)
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // An absent *[3]int (null) goes back absent, and Go reads a nil pointer; a
+        // sent array, zero or not, goes back with its three elements, with no schema
+        // given: the decoded struct's schema says ArrayOf.
+        var value = Gob.Decode<GobObject>(Fixture(fixture));
+
+        var result = RunGoVerify(fixture, Gob.Encode<object>(value));
+
+        AssertSameJson(Normalize(SidecarValue(fixture)), Normalize(result));
+    }
+
     private static byte[] Fixture(string name) =>
         File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", name + ".gob"));
 

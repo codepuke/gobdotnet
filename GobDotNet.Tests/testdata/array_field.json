@@ -1,0 +1,12 @@
+{
+  "type": "struct",
+  "value": {
+    "A": [
+      1,
+      2,
+      3
+    ],
+    "B": 7,
+    "gob_type": "ValArray"
+  }
+}

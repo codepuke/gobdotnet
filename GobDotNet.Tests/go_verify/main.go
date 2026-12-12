@@ -148,6 +148,18 @@ type TwoMaps struct {
 	MB map[string]B2
 }
 
+// PtrArray's array field is absent when nil (must match generate_testdata.go).
+type PtrArray struct {
+	A *[3]int
+	B int
+}
+
+// ValArray's array field is always sent.
+type ValArray struct {
+	A [3]int
+	B int
+}
+
 // eventJSON reports an Event as generate_testdata.go's sidecars do.
 func eventJSON(e Event) map[string]any {
 	_, offset := e.At.Zone()
@@ -516,6 +528,23 @@ func run(testName string, data []byte) {
 
 	case "unnamed_struct_types":
 		v, err := decode[TwoMaps](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(tagged(reflect.ValueOf(v)))
+
+	// Reported with tagged, so a nil *[3]int is null and any other array a list.
+	case "array_pointer_nil", "array_pointer_zero":
+		v, err := decode[PtrArray](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(tagged(reflect.ValueOf(v)))
+
+	case "array_value_zero", "array_field":
+		v, err := decode[ValArray](data)
 		if err != nil {
 			writeErr(err.Error())
 			return

@@ -1,0 +1,12 @@
+{
+  "type": "struct",
+  "value": {
+    "A": [
+      0,
+      0,
+      0
+    ],
+    "B": 7,
+    "gob_type": "PtrArray"
+  }
+}
