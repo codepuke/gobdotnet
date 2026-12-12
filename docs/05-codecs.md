@@ -57,6 +57,52 @@ to `Guid`. It is compatible with `github.com/google/uuid`, `github.com/gofrs/uui
 and `github.com/satori/go.uuid` without per-package configuration: all three produce
 the same wire bytes, and gob transmits only the unqualified name `"UUID"`.
 
+## Values Go sends without a type name
+
+Codecs are found by the type name on the wire, and Go leaves that name out in many
+places: a pointer field (`*time.Time`), map keys and values, array elements, elements
+of a slice of pointers, and a top-level `Encode(&t)`. Go also caches the choice for
+the whole process, so once a program has sent `time.Time` unnamed, every later
+`time.Time` it sends, a plain field included, goes out unnamed too. Such a value
+decodes as a `GobEncoded` with an empty `TypeName`, even with `DefaultCodecs.All`,
+since nothing on the wire says what it is. gobspect's
+[opaque types reference](https://github.com/codepuke/gobspect/blob/main/docs/02-opaque-types.md)
+lists exactly when Go names a marshaler type and when it does not.
+
+When you decode into a type of your own, gobdotnet picks the codec by that type
+instead: a registered class's `DateTimeOffset` property (or `DateTimeOffset?`, or a
+`List<DateTimeOffset>`, a `DateTimeOffset[]`, or a dictionary keyed or valued by
+`DateTimeOffset`) takes the one codec of the value's kind whose `ValueType` is
+`DateTimeOffset`, which validates the bytes as strictly as ever. So does
+`Decode<DateTimeOffset>()` at the top level.
+
+```csharp
+public class Stamps
+{
+    public DateTimeOffset? Ptr { get; set; }                  // Go: Ptr *time.Time
+    public Dictionary<string, DateTimeOffset> ByName { get; set; } = [];
+}
+
+var decoder = new GobDecoder(stream, DefaultCodecs.All);
+decoder.Register<Stamps>("Stamps");
+Stamps stamps = decoder.Decode<Stamps>();
+```
+
+The codec must match the property's type exactly: an `object` property keeps the
+`GobEncoded`, and an `IComparable` one is an error, never a guess. No codec, two
+codecs of that kind and type, bytes the codec rejects, and a time a `DateTimeOffset`
+cannot hold are each a `GobDecodeException` naming the property.
+
+Without a destination type, decode the bytes yourself:
+
+```csharp
+var evt = Gob.Decode<GobObject>(bytes, DefaultCodecs.All);
+if (evt["At"] is GobEncoded { TypeName: "" } raw)
+{
+    DateTimeOffset at = TimeCodec.Instance.Decode(raw.Data);
+}
+```
+
 ## Writing your own codec
 
 Implement `IGobCodec<T>` and register it under the Go type's unqualified wire name:

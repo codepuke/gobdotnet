@@ -485,6 +485,8 @@ enc.RegisterCodec("MyType", new MyTypeCodec());
 > On the encode side, describe the field as `GobFieldType.Marshaler("MyType", "binary")` in a `GobSchema` so the encoder knows to route the value through the codec.
 >
 > A codec decodes only values of its `MarshalerType`: a value with the same name but another kind decodes as `GobEncoded`.
+>
+> Go sends some marshaler values without a type name: a pointer field, map keys and values, array elements, and, once a process has done so, every value of that type. Codecs are found by name, so these decode as a `GobEncoded` with an empty `TypeName`. Decoding into a registered class (or `Decode<T>()`) picks the codec by the property's type instead; otherwise decode the bytes yourself, as in `TimeCodec.Instance.Decode(raw.Data)`. See [Codecs](docs/05-codecs.md#values-go-sends-without-a-type-name) and gobspect's [opaque types reference](https://github.com/codepuke/gobspect/blob/main/docs/02-opaque-types.md).
 
 ---
 

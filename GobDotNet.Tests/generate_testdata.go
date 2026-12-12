@@ -117,6 +117,18 @@ type Timeline struct {
 	Events []Event
 }
 
+// Stamps holds time.Time and uuid.UUID values in the places Go sends a marshaler
+// type without its name: a pointer, a map key or value, an array element. Once
+// the stream has sent the type unnamed, the plain field At is unnamed too.
+type Stamps struct {
+	Ptr    *time.Time
+	ByName map[string]time.Time
+	ByTime map[time.Time]string
+	Pair   [2]time.Time
+	At     time.Time
+	ID     *uuid.UUID
+}
+
 // eventJSON is an Event's sidecar: the time as Go formats it, with its offset in
 // seconds east of UTC, and the UUID as a string.
 func eventJSON(e Event) M {
@@ -583,6 +595,40 @@ func main() {
 			"elem_type": "int",
 			"value":     []M{{"key": nil, "value": 1}, {"key": "a", "value": 2}},
 		})
+
+	// --- Marshaler values Go sends without a type name ---
+	// The codecs are looked up by name, so these decode as GobEncoded with an
+	// empty TypeName unless the destination type names the codec.
+	stampTime := time.Date(2009, time.November, 10, 23, 0, 0, 0, time.UTC)
+	gen(dir, "unnamed_marshalers",
+		func(e *gob.Encoder) {
+			later := stampTime.Add(time.Hour)
+			must(e.Encode(Stamps{
+				Ptr:    &stampTime,
+				ByName: map[string]time.Time{"start": stampTime},
+				ByTime: map[time.Time]string{stampTime: "start"},
+				Pair:   [2]time.Time{stampTime, later},
+				At:     later,
+				ID:     &testUUID,
+			}))
+		},
+		M{
+			"type":     "struct",
+			"gob_type": "Stamps",
+			"value": M{
+				"Ptr":    stampTime.Format(time.RFC3339Nano),
+				"ByName": M{"start": stampTime.Format(time.RFC3339Nano)},
+				"ByTime": M{stampTime.Format(time.RFC3339Nano): "start"},
+				"Pair":   []string{stampTime.Format(time.RFC3339Nano), stampTime.Add(time.Hour).Format(time.RFC3339Nano)},
+				"At":     stampTime.Add(time.Hour).Format(time.RFC3339Nano),
+				"ID":     testUUID.String(),
+			},
+		})
+
+	// A top-level pointer to a time.Time, as Go's Encode(&t) sends it.
+	gen(dir, "time_pointer_toplevel",
+		func(e *gob.Encoder) { must(e.Encode(&stampTime)) },
+		M{"type": "gob_encoded", "gob_type": "", "time": stampTime.Format(time.RFC3339Nano)})
 
 	fmt.Println("Done generating test data.")
 }

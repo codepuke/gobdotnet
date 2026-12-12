@@ -147,12 +147,31 @@ public sealed class GobDecoder
         }
     }
 
+    /// <summary>
+    /// Decodes the next value as a <typeparamref name="T"/>. A marshaled value left as a
+    /// <see cref="GobEncoded"/> (Go's <c>Encode(&amp;t)</c> sends a <c>time.Time</c>
+    /// without its name) is decoded by the one codec of its kind whose
+    /// <see cref="IGobCodec.ValueType"/> is <typeparamref name="T"/>, if there is one.
+    /// Throws <see cref="InvalidCastException"/> for a value of another type, and
+    /// <see cref="GobDecodeException"/> when such a codec rejects the value.
+    /// </summary>
     public T Decode<T>()
     {
-        var value = Decode();
-        if (value is T typed) return typed;
-        throw new InvalidCastException(
-            $"Decoded gob value of type {value?.GetType().Name ?? "null"} cannot be cast to {typeof(T).Name}.");
+        lock (_lock)
+        {
+            var value = Decode();
+            if (value is T typed) return typed;
+            if (value is GobEncoded encoded)
+            {
+                var target = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);
+                if (Poco.TryDecodeMarshaled(encoded, target, _codecs.Values,
+                        out var converted, out string? why, out bool matched))
+                    return (T)converted!;
+                if (matched) throw new GobDecodeException($"Cannot decode the value as {typeof(T).Name}: {why}.");
+            }
+            throw new InvalidCastException(
+                $"Decoded gob value of type {value?.GetType().Name ?? "null"} cannot be cast to {typeof(T).Name}.");
+        }
     }
 
     public bool TryDecode(out object? value)
@@ -344,7 +363,8 @@ public sealed class GobDecoder
         string typeName = wt.Common.Name;
         if (_typeMap.TryGetValue(typeName, out var csType))
             return Poco.Populate(csType,
-                fields.Select((v, i) => new KeyValuePair<string, object?>(template.Index.Names[i], v)));
+                fields.Select((v, i) => new KeyValuePair<string, object?>(template.Index.Names[i], v)),
+                _codecs.Values);
 
         return new GobObject(typeName, schema, template.Index, fields);
     }

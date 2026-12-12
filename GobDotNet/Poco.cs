@@ -11,6 +11,9 @@ namespace GobDotNet;
 /// reads a <c>[GobStruct]</c> instance's fields through it, and the decoder fills a
 /// class registered with <see cref="GobDecoder.Register{T}"/>, converting each decoded
 /// value to its property's type. This is the reflection path; it is not NativeAOT-safe.
+/// A marshaled value the decoder could not decode by name (Go sends some unnamed)
+/// converts with the one codec of its kind whose <see cref="IGobCodec.ValueType"/> is
+/// the property's type.
 /// </summary>
 internal static class Poco
 {
@@ -45,10 +48,12 @@ internal static class Poco
     /// decoded field of the same Go name. A field the class has no property for is
     /// skipped, as Go skips fields its struct lacks, and so is a nil value. A value
     /// that cannot become its property's type is a <see cref="GobDecodeException"/>
-    /// naming the property and both types.
+    /// naming the property and both types. <paramref name="codecs"/> are the
+    /// decoder's, for marshaled values (see <see cref="TryDecodeMarshaled"/>).
     /// </summary>
     [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = ReflectionJustification)]
-    internal static object Populate(Type type, IEnumerable<KeyValuePair<string, object?>> fields)
+    internal static object Populate(Type type, IEnumerable<KeyValuePair<string, object?>> fields,
+        IReadOnlyCollection<IGobCodec> codecs)
     {
         object instance;
         try
@@ -65,7 +70,7 @@ internal static class Poco
         foreach (var (name, value) in fields)
         {
             if (value is null || !props.TryGetValue(name, out var prop) || !prop.CanWrite) continue;
-            if (!TryConvert(value, prop.PropertyType, out var converted, out string? why))
+            if (!TryConvert(value, prop.PropertyType, codecs, out var converted, out string? why))
                 throw new GobDecodeException(
                     $"Cannot set {Describe(type)}.{prop.Name}, of type {Describe(prop.PropertyType)}, " +
                     $"from the gob field \"{name}\", which decoded as {Describe(value.GetType())}" +
@@ -79,13 +84,15 @@ internal static class Poco
     /// Converts a decoded value to <paramref name="target"/>: integers to any integer
     /// type they fit, <c>double</c> to <c>float</c>, Go's <c>time.Duration</c>
     /// nanoseconds to <see cref="TimeSpan"/>, slices to arrays and lists, maps to
-    /// dictionaries, and a <see cref="GobObject"/> to a class, element by element.
+    /// dictionaries, a <see cref="GobObject"/> to a class, element by element, and a
+    /// <see cref="GobEncoded"/> through the codec that produces the target type.
     /// </summary>
     [UnconditionalSuppressMessage("Trimming", "IL2062", Justification = ReflectionJustification)]
     [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = ReflectionJustification)]
     [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = ReflectionJustification)]
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = ReflectionJustification)]
-    private static bool TryConvert(object? value, Type target, out object? result, out string? why)
+    private static bool TryConvert(object? value, Type target, IReadOnlyCollection<IGobCodec> codecs,
+        out object? result, out string? why)
     {
         result = null;
         why = null;
@@ -97,7 +104,7 @@ internal static class Poco
             return true;
         }
         if (Nullable.GetUnderlyingType(target) is { } underlying)
-            return TryConvert(value, underlying, out result, out why);
+            return TryConvert(value, underlying, codecs, out result, out why);
 
         switch (value)
         {
@@ -122,26 +129,90 @@ internal static class Poco
                 return true;
 
             case GobObject obj when target.IsClass && !target.IsAbstract:
-                result = Populate(target, obj);
+                result = Populate(target, obj, codecs);
                 return true;
 
             case IList list when value is List<object?> or object[]:
-                return TryConvertList(list, target, out result, out why);
+                return TryConvertList(list, target, codecs, out result, out why);
 
             case Dictionary<object, object?> map:
-                return TryConvertMap(map, target, out result, out why);
+                return TryConvertMap(map, target, codecs, out result, out why);
 
             case GobEncoded encoded:
-                why = $"no codec decoded the \"{encoded.TypeName}\" value; register one, such as {nameof(DefaultCodecs)}.{nameof(DefaultCodecs.All)}";
-                return false;
+                return TryDecodeMarshaled(encoded, target, codecs, out result, out why, out _);
         }
         return false;
+    }
+
+    /// <summary>
+    /// Decodes a marshaled value the decoder left as a <see cref="GobEncoded"/>, by the
+    /// type it is going into. Go sends a marshaler type without its name in many places
+    /// (a pointer, a map key or value, an array element), so a codec registered by name
+    /// never sees those values; the destination type names the codec instead. The
+    /// candidates are the codecs of the value's kind whose
+    /// <see cref="IGobCodec.ValueType"/> equals <paramref name="target"/>, exactly
+    /// (never a base type or interface, so an <c>object</c> or <c>IComparable</c>
+    /// target never guesses). One candidate decodes the value, with its own validation;
+    /// none, or more than one, fails, as does a codec that rejects the bytes or cannot
+    /// represent the value. <paramref name="matched"/> says whether any codec was a
+    /// candidate.
+    /// </summary>
+    internal static bool TryDecodeMarshaled(GobEncoded encoded, Type target, IReadOnlyCollection<IGobCodec> codecs,
+        out object? result, out string? why, out bool matched)
+    {
+        result = null;
+        why = null;
+        var candidates = codecs
+            .Where(c => c.MarshalerType == encoded.Kind && c.ValueType == target)
+            .Distinct(ReferenceEqualityComparer.Instance)
+            .Cast<IGobCodec>()
+            .ToList();
+        matched = candidates.Count > 0;
+        string what = encoded.TypeName.Length == 0
+            ? $"a \"{encoded.Kind}\" marshaled value Go sent without its type name"
+            : $"the \"{encoded.Kind}\" marshaled value of Go type \"{encoded.TypeName}\"";
+
+        if (candidates.Count == 0)
+        {
+            why = codecs.Count == 0
+                ? $"it is {what}, and no codecs were given; pass one whose MarshalerType is " +
+                  $"\"{encoded.Kind}\" and whose ValueType is {Describe(target)}, such as " +
+                  $"{nameof(DefaultCodecs)}.{nameof(DefaultCodecs.All)} for time.Time and UUIDs"
+                : $"it is {what}, and none of the {codecs.Count} codecs given has MarshalerType " +
+                  $"\"{encoded.Kind}\" and ValueType {Describe(target)}";
+            return false;
+        }
+        if (candidates.Count > 1)
+        {
+            why = $"it is {what}, and {candidates.Count} codecs given decode \"{encoded.Kind}\" values to " +
+                  $"{Describe(target)} ({string.Join(", ", candidates.Select(c => c.GetType().Name))}), so " +
+                  "which one applies is ambiguous";
+            return false;
+        }
+
+        var codec = candidates[0];
+        try
+        {
+            result = codec.DecodeObject(encoded.Data);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            why = $"it is {what}, and {codec.GetType().Name} rejected its {encoded.Data.Length} bytes: {ex.Message}";
+            return false;
+        }
+        if (result is null)
+        {
+            why = $"it is {what}, which {codec.GetType().Name} cannot represent as {Describe(target)}";
+            return false;
+        }
+        return true;
     }
 
     [UnconditionalSuppressMessage("Trimming", "IL2062", Justification = ReflectionJustification)]
     [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = ReflectionJustification)]
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = ReflectionJustification)]
-    private static bool TryConvertList(IList items, Type target, out object? result, out string? why)
+    private static bool TryConvertList(IList items, Type target, IReadOnlyCollection<IGobCodec> codecs,
+        out object? result, out string? why)
     {
         result = null;
         why = null;
@@ -166,7 +237,7 @@ internal static class Poco
 
         for (int i = 0; i < items.Count; i++)
         {
-            if (!TryConvert(items[i], elem, out var item, out string? inner))
+            if (!TryConvert(items[i], elem, codecs, out var item, out string? inner))
             {
                 why = $"element {i} ({Describe(items[i]?.GetType())}) cannot become {Describe(elem)}" +
                       (inner is null ? "" : $": {inner}");
@@ -181,7 +252,8 @@ internal static class Poco
 
     [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = ReflectionJustification)]
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = ReflectionJustification)]
-    private static bool TryConvertMap(Dictionary<object, object?> map, Type target, out object? result, out string? why)
+    private static bool TryConvertMap(Dictionary<object, object?> map, Type target, IReadOnlyCollection<IGobCodec> codecs,
+        out object? result, out string? why)
     {
         result = null;
         why = null;
@@ -198,13 +270,13 @@ internal static class Poco
 
         foreach (var (key, value) in map)
         {
-            if (!TryConvert(key, args[0], out var k, out string? inner) || k is null)
+            if (!TryConvert(key, args[0], codecs, out var k, out string? inner) || k is null)
             {
                 why = $"key {key} ({Describe(key.GetType())}) cannot become {Describe(args[0])}" +
                       (inner is null ? "" : $": {inner}");
                 return false;
             }
-            if (!TryConvert(value, args[1], out var v, out inner))
+            if (!TryConvert(value, args[1], codecs, out var v, out inner))
             {
                 why = $"the value at key {key} ({Describe(value?.GetType())}) cannot become {Describe(args[1])}" +
                       (inner is null ? "" : $": {inner}");
