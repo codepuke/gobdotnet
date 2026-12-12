@@ -1,0 +1,31 @@
+{
+  "elem_type": "interface",
+  "go_names": [
+    "main.S",
+    "main.M",
+    "main.A"
+  ],
+  "type": "slice",
+  "value": [
+    [
+      [],
+      [
+        []
+      ]
+    ],
+    {
+      "a": {
+        "b": {}
+      }
+    },
+    [
+      [
+        [
+          [],
+          []
+        ]
+      ],
+      []
+    ]
+  ]
+}

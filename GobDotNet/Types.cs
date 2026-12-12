@@ -347,13 +347,46 @@ public abstract class GobFieldType
 
     // Composite factories
     public static GobFieldType SliceOf(GobFieldType elem) =>
-        new SliceType(elem);
+        new SliceType(new ElemType(Checked(elem, nameof(elem))));
 
     public static GobFieldType MapOf(GobFieldType key, GobFieldType value) =>
-        new MapType(key, value);
+        new MapType(new ElemType(Checked(key, nameof(key))), new ElemType(Checked(value, nameof(value))));
 
     public static GobFieldType ArrayOf(GobFieldType elem, int length) =>
-        new ArrayType(elem, length);
+        new ArrayType(new ElemType(Checked(elem, nameof(elem))), CheckedLength(length));
+
+    /// <summary>
+    /// A slice whose element type is given by a function, called once, the first time
+    /// the element type is needed. This is how a slice type that contains itself is
+    /// written, as Go's <c>type S []S</c>:
+    /// <c>static readonly GobFieldType S = GobFieldType.SliceOf(() => S);</c>.
+    /// </summary>
+    public static GobFieldType SliceOf(Func<GobFieldType> elem) =>
+        new SliceType(new ElemType(Checked(elem, nameof(elem))));
+
+    /// <summary>
+    /// A map whose value type is given by a function, called once, the first time the
+    /// value type is needed: Go's <c>type M map[string]M</c> is
+    /// <c>static readonly GobFieldType M = GobFieldType.MapOf(GobFieldType.String, () => M);</c>.
+    /// The key type is given at once: a Go map key cannot be a map or a slice.
+    /// </summary>
+    public static GobFieldType MapOf(GobFieldType key, Func<GobFieldType> value) =>
+        new MapType(new ElemType(Checked(key, nameof(key))), new ElemType(Checked(value, nameof(value))));
+
+    /// <summary>
+    /// An array whose element type is given by a function, called once, the first time
+    /// the element type is needed: Go's <c>type A [2][]A</c> is
+    /// <c>static readonly GobFieldType A = GobFieldType.ArrayOf(() => GobFieldType.SliceOf(A), 2);</c>.
+    /// </summary>
+    public static GobFieldType ArrayOf(Func<GobFieldType> elem, int length) =>
+        new ArrayType(new ElemType(Checked(elem, nameof(elem))), CheckedLength(length));
+
+    private static T Checked<T>(T value, string paramName) where T : class =>
+        value ?? throw new ArgumentNullException(paramName);
+
+    private static int CheckedLength(int length) => length >= 0
+        ? length
+        : throw new ArgumentOutOfRangeException(nameof(length), length, "An array's length cannot be negative.");
 
     public static GobFieldType StructOf(GobSchema schema) =>
         new StructType(schema);
@@ -402,21 +435,69 @@ internal sealed class PrimitiveType(string name, int bootstrapId) : GobFieldType
     internal int BootstrapId { get; } = bootstrapId;
 }
 
-internal sealed class SliceType(GobFieldType elem) : GobFieldType
+internal sealed class SliceType(ElemType elem) : GobFieldType
 {
-    internal GobFieldType Elem { get; } = elem;
+    internal GobFieldType Elem => elem.Value;
 }
 
-internal sealed class MapType(GobFieldType key, GobFieldType value) : GobFieldType
+internal sealed class MapType(ElemType key, ElemType value) : GobFieldType
 {
-    internal GobFieldType Key { get; } = key;
-    internal GobFieldType Value { get; } = value;
+    internal GobFieldType Key => key.Value;
+    internal GobFieldType Value => value.Value;
 }
 
-internal sealed class ArrayType(GobFieldType elem, int length) : GobFieldType
+internal sealed class ArrayType(ElemType elem, int length) : GobFieldType
 {
-    internal GobFieldType Elem { get; } = elem;
+    internal GobFieldType Elem => elem.Value;
     internal int Length { get; } = length;
+}
+
+/// <summary>
+/// A collection's element (or key, or value) type: given at once, or by a function
+/// called once, under a lock, the first time it is needed. A function lets a
+/// descriptor refer to itself (Go's <c>type S []S</c>), which an immutable descriptor
+/// given its element at construction cannot.
+/// </summary>
+internal sealed class ElemType
+{
+    private GobFieldType? _value;
+    private Func<GobFieldType>? _factory;
+    private bool _resolving;
+
+    public ElemType(GobFieldType value) => _value = value;
+
+    public ElemType(Func<GobFieldType> factory) => _factory = factory;
+
+    public GobFieldType Value
+    {
+        get
+        {
+            if (Volatile.Read(ref _value) is { } known) return known;
+            lock (this)
+            {
+                if (_value is not null) return _value;
+                if (_resolving)
+                    throw new InvalidOperationException(
+                        "A lazy element type's function asked for its own result. It may refer to the " +
+                        "descriptor it belongs to (SliceOf(() => S)), but not to that descriptor's element.");
+                _resolving = true;
+                try
+                {
+                    var produced = _factory!()
+                        ?? throw new InvalidOperationException(
+                            "A lazy element type's function returned null: it ran before the descriptor it " +
+                            "refers to was assigned. Assign that descriptor before the element type is needed.");
+                    _factory = null;
+                    Volatile.Write(ref _value, produced);
+                    return produced;
+                }
+                finally
+                {
+                    _resolving = false;
+                }
+            }
+        }
+    }
 }
 
 internal sealed class StructType(GobSchema schema) : GobFieldType

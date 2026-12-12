@@ -14,6 +14,13 @@ public sealed class GobEncoder
     private readonly Dictionary<object, int> _schemaRegistry = new();
     private readonly HashSet<object> _structsInProgress = new();
     private readonly Dictionary<CollectionKey, int> _collectionRegistry = new();
+    // Collection descriptors that contain themselves, by reference, and the collections
+    // whose element types are being resolved (see EnsureSliceTypeDef).
+    private readonly Dictionary<GobFieldType, int> _cyclicCollections = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<GobFieldType> _collectionsInProgress = new(ReferenceEqualityComparer.Instance);
+    // Struct keys and collections given a type ID ahead of their definition, which is
+    // still to be written.
+    private readonly HashSet<object> _reserved = new();
     private readonly Dictionary<(string Name, string Kind), int> _marshalerRegistry = new();
     // The Go name a struct goes into an interface under, by its schema's name.
     private readonly Dictionary<string, string> _interfaceNames = new();
@@ -117,6 +124,15 @@ public sealed class GobEncoder
         _defTarget = null;
         _sink = _writer;
         _structsInProgress.Clear();
+        _collectionsInProgress.Clear();
+        // A type given its ID ahead of a definition that was never written has no
+        // definition in the stream: forget the ID, so the type is defined when next used.
+        foreach (object key in _reserved)
+        {
+            if (key is GobFieldType collection) _cyclicCollections.Remove(collection);
+            else _schemaRegistry.Remove(key);
+        }
+        _reserved.Clear();
     }
 
     // Encoding recurses once per level of the value; a StackOverflowException cannot
@@ -563,12 +579,14 @@ public sealed class GobEncoder
             // still ahead of any value. Non-recursive types keep children-first IDs.
             int reserved = _nextId++;
             _schemaRegistry[key] = reserved;
+            _reserved.Add(key);
             return reserved;
         }
 
         // Allocate field type IDs first (dependency ordering).
         var fieldIds = schema.Fields.Select(f => GetOrAllocateTypeId(f.Type)).ToList();
         _structsInProgress.Remove(key);
+        _reserved.Remove(key);
 
         if (!_schemaRegistry.TryGetValue(key, out int typeId))
         {
@@ -583,40 +601,72 @@ public sealed class GobEncoder
         return typeId;
     }
 
+    // Collection types are identified by their structure (the kind and the element,
+    // key and value type IDs), so two descriptors of []int share a type ID. A
+    // collection that contains itself (Go's type S []S, built with
+    // GobFieldType.SliceOf(() => S)) has no structure to compute before its own ID:
+    // working out its element type ID leads back to it. Like a recursive struct, it gets
+    // its ID when the walk meets it again while still resolving it, and is identified by
+    // reference from then on. Every other collection keeps children-first IDs.
+
     private int EnsureSliceTypeDef(SliceType sl)
     {
+        if (_cyclicCollections.TryGetValue(sl, out int cyclic)) return cyclic;
+        if (!_collectionsInProgress.Add(sl)) return ReserveCyclic(sl);
+        EnsureStack();
         int elemId = GetOrAllocateTypeId(sl.Elem);
-        var key = new CollectionKey("slice", elemId);
-        if (_collectionRegistry.TryGetValue(key, out int existing)) return existing;
-
-        int typeId = _nextId++;
-        _collectionRegistry[key] = typeId;
-        EmitTypeDefMessage(typeId, new WireType(SliceT: new SliceWireType(new CommonType("", typeId), elemId)));
-        return typeId;
+        _collectionsInProgress.Remove(sl);
+        return DefineCollection(sl, new CollectionKey("slice", elemId),
+            id => new WireType(SliceT: new SliceWireType(new CommonType("", id), elemId)));
     }
 
     private int EnsureArrayTypeDef(ArrayType ar)
     {
+        if (_cyclicCollections.TryGetValue(ar, out int cyclic)) return cyclic;
+        if (!_collectionsInProgress.Add(ar)) return ReserveCyclic(ar);
+        EnsureStack();
         int elemId = GetOrAllocateTypeId(ar.Elem);
-        var key = new CollectionKey("array", elemId, Len: ar.Length);
-        if (_collectionRegistry.TryGetValue(key, out int existing)) return existing;
-
-        int typeId = _nextId++;
-        _collectionRegistry[key] = typeId;
-        EmitTypeDefMessage(typeId, new WireType(ArrayT: new ArrayWireType(new CommonType("", typeId), elemId, ar.Length)));
-        return typeId;
+        _collectionsInProgress.Remove(ar);
+        return DefineCollection(ar, new CollectionKey("array", elemId, Len: ar.Length),
+            id => new WireType(ArrayT: new ArrayWireType(new CommonType("", id), elemId, ar.Length)));
     }
 
     private int EnsureMapTypeDef(MapType m)
     {
+        if (_cyclicCollections.TryGetValue(m, out int cyclic)) return cyclic;
+        if (!_collectionsInProgress.Add(m)) return ReserveCyclic(m);
+        EnsureStack();
         int keyId = GetOrAllocateTypeId(m.Key);
         int elemId = GetOrAllocateTypeId(m.Value);
-        var key = new CollectionKey("map", elemId, keyId);
+        _collectionsInProgress.Remove(m);
+        return DefineCollection(m, new CollectionKey("map", elemId, keyId),
+            id => new WireType(MapT: new MapWireType(new CommonType("", id), keyId, elemId)));
+    }
+
+    // The walk met a collection again while resolving its own element: give it its ID
+    // now, so the element's definition can name it.
+    private int ReserveCyclic(GobFieldType collection)
+    {
+        int id = _nextId++;
+        _cyclicCollections[collection] = id;
+        _reserved.Add(collection);
+        return id;
+    }
+
+    private int DefineCollection(GobFieldType collection, CollectionKey key, Func<int, WireType> wireType)
+    {
+        if (_reserved.Remove(collection))
+        {
+            int reserved = _cyclicCollections[collection];
+            _collectionRegistry.TryAdd(key, reserved);
+            EmitTypeDefMessage(reserved, wireType(reserved));
+            return reserved;
+        }
         if (_collectionRegistry.TryGetValue(key, out int existing)) return existing;
 
         int typeId = _nextId++;
         _collectionRegistry[key] = typeId;
-        EmitTypeDefMessage(typeId, new WireType(MapT: new MapWireType(new CommonType("", typeId), keyId, elemId)));
+        EmitTypeDefMessage(typeId, wireType(typeId));
         return typeId;
     }
 

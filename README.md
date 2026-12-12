@@ -280,6 +280,14 @@ public partial class Node
 }
 ```
 
+A slice, map or array type that contains itself with no struct in the loop, like Go's `type S []S`, takes its element type as a function, called once when first needed, so it can name its own descriptor. The decoder builds the same for such a wire type:
+
+```csharp
+static readonly GobFieldType S = GobFieldType.SliceOf(() => S);                       // type S []S
+static readonly GobFieldType M = GobFieldType.MapOf(GobFieldType.String, () => M);    // type M map[string]M
+static readonly GobFieldType A = GobFieldType.ArrayOf(() => GobFieldType.SliceOf(A), 2); // type A [2][]A
+```
+
 ### GobFieldType Descriptors
 
 ```csharp
@@ -301,6 +309,7 @@ GobFieldType.SliceOf(GobFieldType.Int)
 GobFieldType.MapOf(GobFieldType.String, GobFieldType.Int)
 GobFieldType.ArrayOf(GobFieldType.Int, length: 3)   // Go fixed-length array
 GobFieldType.StructOf(nestedSchema)
+GobFieldType.SliceOf(() => S)   // element type given later: a type that contains itself
 
 // Marshaler types
 GobFieldType.Marshaler("Time", "gob")     // Go time.Time (implements GobEncoder)

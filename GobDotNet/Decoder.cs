@@ -49,6 +49,8 @@ public sealed class GobDecoder
     private readonly GobBuffer _buf = new();
     private readonly Dictionary<int, WireType?> _typeRegistry = new();
     private readonly Dictionary<int, GobSchema> _schemas = new();
+    // Each type's descriptor, built once per type ID (see FieldTypeFor).
+    private readonly Dictionary<int, GobFieldType> _descriptors = new();
     // Each struct type's zero value, built once per type.
     private readonly Dictionary<int, StructTemplate> _templates = new();
     // Types whose schema or field type is being built. Left non-empty only when an
@@ -160,6 +162,7 @@ public sealed class GobDecoder
             if (_typesInProgress.Count > 0)
             {
                 _schemas.Clear();
+                _descriptors.Clear();
                 _templates.Clear();
                 _typesInProgress.Clear();
             }
@@ -549,31 +552,61 @@ public sealed class GobDecoder
         return schema;
     }
 
+    /// <summary>
+    /// The descriptor of a wire type, built once per type ID and shared by every schema
+    /// and value that refers to the type. A slice, array or map descriptor goes into the
+    /// cache before its element type is resolved, so a collection that contains itself
+    /// (Go's <c>type S []S</c>) gets a descriptor that refers to itself, as a recursive
+    /// struct's schema does.
+    /// </summary>
     private GobFieldType FieldTypeFor(int typeId)
     {
         if (typeId is >= 1 and <= BootstrapTypeIds.Interface)
             return GobFieldType.FromBootstrapId(typeId);
+        if (_descriptors.TryGetValue(typeId, out var known)) return known;
 
         if (!_typeRegistry.TryGetValue(typeId, out var wt) || wt == null)
-            return GobFieldType.Interface; // fallback
+            return GobFieldType.Interface; // never defined: a value of it fails to decode
 
-        if (wt.StructT != null) return GobFieldType.StructOf(SchemaFor(typeId, wt.StructT));
-        // A marshaler type keeps its name and kind, so a decoded value re-encodes as Go sent it.
-        if (wt.GobEncoderT != null) return GobFieldType.Marshaler(wt.GobEncoderT.Common.Name, MarshalerKinds.Gob);
-        if (wt.BinaryMarshalerT != null) return GobFieldType.Marshaler(wt.BinaryMarshalerT.Common.Name, MarshalerKinds.Binary);
-        if (wt.TextMarshalerT != null) return GobFieldType.Marshaler(wt.TextMarshalerT.Common.Name, MarshalerKinds.Text);
-        if (wt.SliceT == null && wt.ArrayT == null && wt.MapT == null)
-            return GobFieldType.Interface; // no variant set: a value of it fails to decode
-
-        // A slice, array or map type that contains itself (type S []S) cannot be
-        // described by an immutable field type, so its inner occurrence is typed as
-        // an interface.
-        if (!_typesInProgress.Add(typeId)) return GobFieldType.Interface;
-        EnterNesting();
         GobFieldType ft;
-        if (wt.SliceT != null) ft = GobFieldType.SliceOf(FieldTypeFor(wt.SliceT.Elem));
-        else if (wt.ArrayT != null) ft = GobFieldType.ArrayOf(FieldTypeFor(wt.ArrayT.Elem), wt.ArrayT.Len);
-        else ft = GobFieldType.MapOf(FieldTypeFor(wt.MapT!.Key), FieldTypeFor(wt.MapT.Elem));
+        if (wt.StructT != null)
+        {
+            var schema = SchemaFor(typeId, wt.StructT);
+            // A field that led back to this struct described it already.
+            if (_descriptors.TryGetValue(typeId, out known)) return known;
+            ft = GobFieldType.StructOf(schema);
+        }
+        // A marshaler type keeps its name and kind, so a decoded value re-encodes as Go sent it.
+        else if (wt.GobEncoderT != null) ft = GobFieldType.Marshaler(wt.GobEncoderT.Common.Name, MarshalerKinds.Gob);
+        else if (wt.BinaryMarshalerT != null) ft = GobFieldType.Marshaler(wt.BinaryMarshalerT.Common.Name, MarshalerKinds.Binary);
+        else if (wt.TextMarshalerT != null) ft = GobFieldType.Marshaler(wt.TextMarshalerT.Common.Name, MarshalerKinds.Text);
+        else if (wt.SliceT == null && wt.ArrayT == null && wt.MapT == null)
+            return GobFieldType.Interface; // no variant set: a value of it fails to decode
+        else
+            return CollectionTypeFor(typeId, wt);
+        _descriptors[typeId] = ft;
+        return ft;
+    }
+
+    private GobFieldType CollectionTypeFor(int typeId, WireType wt)
+    {
+        // The element types are filled in once resolved; nothing reads them before then.
+        GobFieldType? elem = null, key = null;
+        GobFieldType Elem() => elem!;
+        GobFieldType Key() => key!;
+        GobFieldType ft = wt.SliceT != null ? GobFieldType.SliceOf(Elem)
+            : wt.ArrayT != null ? GobFieldType.ArrayOf(Elem, wt.ArrayT.Len)
+            : new MapType(new ElemType(Key), new ElemType(Elem));
+        _descriptors[typeId] = ft;
+        _typesInProgress.Add(typeId);
+        EnterNesting();
+        if (wt.SliceT != null) elem = FieldTypeFor(wt.SliceT.Elem);
+        else if (wt.ArrayT != null) elem = FieldTypeFor(wt.ArrayT.Elem);
+        else
+        {
+            key = FieldTypeFor(wt.MapT!.Key);
+            elem = FieldTypeFor(wt.MapT.Elem);
+        }
         _depth--;
         _typesInProgress.Remove(typeId);
         return ft;

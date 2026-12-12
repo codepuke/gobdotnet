@@ -74,6 +74,31 @@ The schema refers to itself: the `Next` field's type is a struct whose schema is
 `Node`'s own. Both the source generator and the reflection fallback build it that
 way, and Go decodes the result into its own `Node`.
 
+A slice, map or array type can contain itself with no struct in the loop: Go's
+`type S []S`, `type M map[string]M` or `type A [2][]A`. Describe one with the
+overload of `SliceOf`, `MapOf` or `ArrayOf` that takes the element (or map value)
+type as a function. The function is called once, the first time the type is needed,
+so it may name the descriptor it belongs to:
+
+```csharp
+using GobDotNet;
+
+byte[] tree = Gob.Encode(new List<object?> { new List<object?>(), new List<object?>() }, Types.S);
+byte[] nested = Gob.Encode(new Dictionary<string, object?> { ["a"] = new Dictionary<string, object?>() }, Types.M);
+Console.WriteLine($"{tree.Length} {nested.Length}");
+
+static class Types
+{
+    public static readonly GobFieldType S = GobFieldType.SliceOf(() => S);                        // type S []S
+    public static readonly GobFieldType M = GobFieldType.MapOf(GobFieldType.String, () => M);     // type M map[string]M
+    public static readonly GobFieldType A = GobFieldType.ArrayOf(() => GobFieldType.SliceOf(A), 2); // type A [2][]A
+}
+```
+
+A map's key type is given at once: a Go map key cannot be a slice or a map. The
+decoder builds the same kind of descriptor for such a type, so a decoded value whose
+schema has one re-encodes as it came.
+
 ## `GobFieldType` descriptors
 
 ```csharp
@@ -95,6 +120,7 @@ GobFieldType.SliceOf(GobFieldType.Int)
 GobFieldType.MapOf(GobFieldType.String, GobFieldType.Int)
 GobFieldType.ArrayOf(GobFieldType.Int, length: 3)   // Go fixed-length array
 GobFieldType.StructOf(nestedSchema)
+GobFieldType.SliceOf(() => S)   // element type given later: a type that contains itself
 
 // Marshaler types
 GobFieldType.Marshaler("Time", "gob")     // Go time.Time (implements GobEncoder)

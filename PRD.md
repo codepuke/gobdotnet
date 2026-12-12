@@ -255,6 +255,13 @@ public abstract class GobFieldType
     public static GobFieldType ArrayOf(GobFieldType elem, int length);
     public static GobFieldType StructOf(GobSchema schema);
 
+    // The element (or map value) type given as a function, called once, under a lock,
+    // when first needed: a type that contains itself with no struct in the loop.
+    // static readonly GobFieldType S = GobFieldType.SliceOf(() => S);   // type S []S
+    public static GobFieldType SliceOf(Func<GobFieldType> elem);
+    public static GobFieldType MapOf(GobFieldType key, Func<GobFieldType> value);
+    public static GobFieldType ArrayOf(Func<GobFieldType> elem, int length);
+
     // Named primitive types (e.g., type Status string):
     public static GobFieldType SemanticInt<T>(Func<long, T> decode, Func<T, long> encode, T zero);
     public static GobFieldType SemanticUInt<T>(Func<ulong, T> decode, Func<T, ulong> encode, T zero);
@@ -1004,7 +1011,7 @@ says the thread's stack ran out and how to get more: a level takes about 1 KiB, 
 `new Thread(work, maxStackSize: 16 * 1024 * 1024)` reaches the 10,000-level limit. The
 decoder stays recursive; an iterative rewrite is not planned.
 
-**Schema reconstruction:** Convert `StructWireType` → `GobSchema` (walk field type IDs recursively through `typeRegistry`).
+**Schema reconstruction:** Convert `StructWireType` → `GobSchema` (walk field type IDs recursively through `typeRegistry`). Each type ID's descriptor is built once and cached; a struct's schema, and a slice, array or map descriptor, goes into the cache before its fields or element are resolved, so a type that contains itself (`type Node struct { Next *Node }`, or `type S []S` with no struct in the loop) gets a descriptor that refers to itself.
 
 ### Phase 4 — Encoder (`Encoder.cs`)
 
@@ -1082,7 +1089,12 @@ value as above.
 
 A recursive schema (a decoded `GobObject` whose field type refers back to its own
 schema) reserves its type ID when the cycle is found and sends the definition once its
-fields are known, still ahead of the value.
+fields are known, still ahead of the value. A collection that contains itself (`type S
+[]S`, described with `SliceOf(() => S)`) does the same: it gets its ID when the walk
+meets the same descriptor again while still resolving its element, and is identified by
+reference from then on. Other collections keep children-first IDs and structural keys,
+so their bytes are unchanged. An encode abandoned by an exception forgets any ID it
+reserved without writing the definition.
 
 **Zero-value detection:**
 

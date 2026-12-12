@@ -181,6 +181,40 @@ type ValArray struct {
 	B int
 }
 
+// SelfS, SelfM and SelfA are collection types that contain themselves, with no
+// struct in the loop: Go's type S []S, type M map[string]M and type A [2][]A,
+// registered for interfaces under those names (main.S, main.M, main.A). Here M
+// names the sidecar map type, so the types are called SelfS and so on.
+type SelfS []SelfS
+
+// SelfM is a map type whose values are of its own type.
+type SelfM map[string]SelfM
+
+// SelfA is an array type whose elements are slices of its own type.
+type SelfA [2][]SelfA
+
+// SelfRef holds one of each, and a plain field after them.
+type SelfRef struct {
+	S SelfS
+	M SelfM
+	A SelfA
+	N int
+}
+
+// The values of S, M and A every self_ref fixture uses.
+var (
+	selfS = SelfS{SelfS{}, SelfS{SelfS{}}}
+	selfM = SelfM{"a": SelfM{"b": nil}}
+	selfA = SelfA{[]SelfA{{}}, nil}
+)
+
+// What tagged (go_verify) makes of selfS, selfM and selfA.
+var (
+	selfSJSON = []any{[]any{}, []any{[]any{}}}
+	selfMJSON = M{"a": M{"b": M{}}}
+	selfAJSON = []any{[]any{[]any{[]any{}, []any{}}}, []any{}}
+)
+
 // eventJSON is an Event's sidecar: the time as Go formats it, with its offset in
 // seconds east of UTC, and the UUID as a string.
 func eventJSON(e Event) M {
@@ -748,6 +782,16 @@ func main() {
 	genFresh(dir, "array_field", nil, M{"type": "struct",
 		"value": M{"gob_type": "ValArray", "A": []int{1, 2, 3}, "B": 7}})
 
+	// Collection types that contain themselves: in struct fields, at the top
+	// level (three values), and in interfaces (registered as main.S and so on).
+	genFresh(dir, "self_ref_fields", nil, M{"type": "struct",
+		"value": M{"gob_type": "SelfRef", "S": selfSJSON, "M": selfMJSON, "A": selfAJSON, "N": 1}})
+	genFresh(dir, "self_ref_toplevel", nil, M{"type": "multi",
+		"value": []any{selfSJSON, selfMJSON, selfAJSON}})
+	genFresh(dir, "self_ref_interfaces", nil, M{"type": "slice", "elem_type": "interface",
+		"go_names": []string{"main.S", "main.M", "main.A"},
+		"value":    []any{selfSJSON, selfMJSON, selfAJSON}})
+
 	// Two struct types sent with an empty name, which an encoder must still
 	// tell apart.
 	genFresh(dir, "unnamed_struct_types", nil, M{
@@ -807,11 +851,28 @@ func genFresh(dir, name string, ordered func([]byte) bool, sidecar interface{}) 
 	log.Fatalf("%s: no encoding in the wanted entry order in 1000 attempts", name)
 }
 
+// registerSelfRef registers SelfS, SelfM and SelfA as main.S, main.M and
+// main.A, the names Go gives type S, type M and type A in package main.
+func registerSelfRef() {
+	gob.RegisterName("main.S", SelfS{})
+	gob.RegisterName("main.M", SelfM{})
+	gob.RegisterName("main.A", SelfA{})
+}
+
 // encodeFresh encodes the genFresh fixture name with e.
 func encodeFresh(name string, e *gob.Encoder) {
 	switch name {
 	case "unnamed_struct_types":
 		must(e.Encode(TwoMaps{MA: map[string]A2{"x": {K: 1}}, MB: map[string]B2{"y": {L: "z"}}}))
+	case "self_ref_fields":
+		must(e.Encode(SelfRef{S: selfS, M: selfM, A: selfA, N: 1}))
+	case "self_ref_toplevel":
+		must(e.Encode(selfS))
+		must(e.Encode(selfM))
+		must(e.Encode(selfA))
+	case "self_ref_interfaces":
+		registerSelfRef()
+		must(e.Encode([]any{selfS, selfM, selfA}))
 	case "array_pointer_nil":
 		must(e.Encode(PtrArray{B: 7}))
 	case "array_pointer_zero":

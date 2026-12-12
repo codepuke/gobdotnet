@@ -160,6 +160,24 @@ type ValArray struct {
 	B int
 }
 
+// SelfS, SelfM and SelfA are collection types that contain themselves,
+// registered as main.S, main.M and main.A (must match generate_testdata.go).
+type SelfS []SelfS
+
+// SelfM is a map type whose values are of its own type.
+type SelfM map[string]SelfM
+
+// SelfA is an array type whose elements are slices of its own type.
+type SelfA [2][]SelfA
+
+// SelfRef holds one of each, and a plain field after them.
+type SelfRef struct {
+	S SelfS
+	M SelfM
+	A SelfA
+	N int
+}
+
 // eventJSON reports an Event as generate_testdata.go's sidecars do.
 func eventJSON(e Event) map[string]any {
 	_, offset := e.At.Zone()
@@ -495,7 +513,7 @@ func run(testName string, data []byte) {
 
 	// A top-level []any of structs, reported with each element's Go type, which
 	// shows the name the interface value was sent under.
-	case "interface_point_slice", "interface_pointer_name":
+	case "interface_point_slice", "interface_pointer_name", "self_ref_interfaces":
 		v, err := decode[[]any](data)
 		if err != nil {
 			writeErr(err.Error())
@@ -535,6 +553,28 @@ func run(testName string, data []byte) {
 		writeOK(tagged(reflect.ValueOf(v)))
 
 	// Reported with tagged, so a nil *[3]int is null and any other array a list.
+	case "self_ref_fields":
+		v, err := decode[SelfRef](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(tagged(reflect.ValueOf(v)))
+
+	// Three top-level values: an S, an M and an A.
+	case "self_ref_toplevel":
+		dec := gob.NewDecoder(bytes.NewReader(data))
+		var s SelfS
+		var m SelfM
+		var a SelfA
+		for i, v := range []any{&s, &m, &a} {
+			if err := dec.Decode(v); err != nil {
+				writeErr(fmt.Sprintf("decode value %d: %v", i, err))
+				return
+			}
+		}
+		writeOK([]any{tagged(reflect.ValueOf(s)), tagged(reflect.ValueOf(m)), tagged(reflect.ValueOf(a))})
+
 	case "array_pointer_nil", "array_pointer_zero":
 		v, err := decode[PtrArray](data)
 		if err != nil {
@@ -681,6 +721,9 @@ func main() {
 	// []any: the interface_values case needs these.
 	gob.Register(map[string]int{})
 	gob.Register([]any{})
+	gob.RegisterName("main.S", SelfS{})
+	gob.RegisterName("main.M", SelfM{})
+	gob.RegisterName("main.A", SelfA{})
 
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: go_verify <test_name>")

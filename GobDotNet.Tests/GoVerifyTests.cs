@@ -695,6 +695,46 @@ public class GoVerifyTests
         AssertSameJson(Normalize(SidecarValue(fixture)), Normalize(result));
     }
 
+    // ── Collection types that contain themselves ────────────────────────────
+
+    [SkippableFact]
+    public void GoVerify_SelfReferentialCollections_InStructFields()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // Go's SelfRef{S; M; A; N}, decoded and encoded again, and the same value from
+        // the lazy descriptors built in C#.
+        var decoded = Gob.Decode<GobObject>(Fixture("self_ref_fields"));
+        var handBuilt = Gob.Encode(new Dictionary<string, object?>
+        {
+            ["S"] = SelfReferentialCollectionTests.SValue(),
+            ["M"] = SelfReferentialCollectionTests.MValue(),
+            ["A"] = SelfReferentialCollectionTests.AValue(),
+            ["N"] = 1L,
+        }, SelfReferentialCollectionTests.SelfRef);
+
+        foreach (var data in new[] { Gob.Encode<object>(decoded), handBuilt })
+            AssertSameJson(Normalize(SidecarValue("self_ref_fields")), Normalize(RunGoVerify("self_ref_fields", data)));
+    }
+
+    [SkippableFact]
+    public void GoVerify_SelfReferentialCollections_AtTheTopLevel()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // Go's top-level S, M and A, decoded and encoded again with their types.
+        var dec = new GobDecoder(new MemoryStream(Fixture("self_ref_toplevel")));
+        var stream = new MemoryStream();
+        var enc = new GobEncoder(stream);
+        enc.Encode(dec.Decode(), SelfReferentialCollectionTests.S);
+        enc.Encode(dec.Decode(), SelfReferentialCollectionTests.M);
+        enc.Encode(dec.Decode(), SelfReferentialCollectionTests.A);
+
+        var result = RunGoVerify("self_ref_toplevel", stream.ToArray());
+
+        AssertSameJson(Normalize(SidecarValue("self_ref_toplevel")), Normalize(result));
+    }
+
     private static byte[] Fixture(string name) =>
         File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", name + ".gob"));
 
