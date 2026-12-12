@@ -18,7 +18,7 @@ Do not skip ahead of the current phase. Each phase depends on the previous one b
 
 Pure C# port of Go's `encoding/gob` binary serialization format. Sister library to `pygob` (Python). Full PRD lives in `PRD.md` — read it before making architectural decisions.
 
-- **Target:** .NET 10, no external runtime dependencies, AOT-compatible.
+- **Target:** .NET 10, no external runtime dependencies. `[GobStruct]` classes are read and filled by reflection; the source generator supplies schemas only.
 - **Test runner:** xUnit. `FsCheck.Xunit` for property tests. `Xunit.SkippableFact` for Go cross-validation.
 - **Wire format version:** Go 1.22. New wire types (rare) go in minor versions.
 - **Performance target:** within 2× of Newtonsoft.Json. We do NOT compete with MessagePack-CSharp.

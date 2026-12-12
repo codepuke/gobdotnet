@@ -396,7 +396,7 @@ public partial class Person
 }
 ```
 
-The `partial` modifier enables source generator output. It is optional — reflection-based fallback works on non-partial classes too — but recommended for AOT-friendly production code.
+The `partial` modifier enables source generator output. It is optional (reflection derives the schema of a type that is not `partial`) but recommended, since declaration order is then captured at compile time.
 
 Schema inference rules (applied by both the source generator and the reflection fallback):
 
@@ -437,15 +437,13 @@ Mixed usage (some properties with `Order`, some without) is a compile-time error
 
 ### Why
 
-`MetadataToken` ordering is not guaranteed by ECMA to match source order. Reflection is also AOT-hostile. The source generator solves both: it captures declaration order at compile time and emits pure code that works under NativeAOT.
+`MetadataToken` ordering is not guaranteed by ECMA to match source order. The source generator captures declaration order at compile time, and reports mistakes such as a mixed `[GobField(Order)]` as build errors.
 
 ### What it generates
 
-For each `partial` class decorated with `[GobStruct]`, the generator emits:
+For each `partial` type decorated with `[GobStruct]` (a `class`, `struct`, `record` or `record struct`, generic or not, nested in `partial` types of any kind or not), the generator emits one member: a `GobSchema`, built on first use and cached, exposed through `IGobStructGenerated.Schema`. The generated part repeats the declaration's own keyword and type parameters.
 
-1. A `GobSchema` per type, built on first use and cached.
-2. A fast-path encoder method that skips reflection.
-3. A fast-path decoder that constructs the POCO and sets properties directly.
+It emits no encoder or decoder. Reading a `[GobStruct]` value's properties to encode it, and filling a registered class to decode into it, use reflection (`Poco.FieldGetter`, `Poco.Populate`) whether or not the type is `partial`, so those paths are not trim- or NativeAOT-safe. `GobObject` values and dictionaries with an explicit `GobSchema` do not read properties by reflection.
 
 Example input:
 
@@ -490,23 +488,6 @@ partial class Point : IGobStructGenerated
     }
 
     static GobSchema IGobStructGenerated.Schema => __GobSchema;
-
-    static object IGobStructGenerated.CreateFromFields(
-        IReadOnlyDictionary<string, object?> fields)
-    {
-        return new Point
-        {
-            X = (long)(fields.TryGetValue("X", out var x) ? x! : 0L),
-            Y = (long)(fields.TryGetValue("Y", out var y) ? y! : 0L),
-        };
-    }
-
-    static void IGobStructGenerated.WriteFields(object value, IGobFieldWriter writer)
-    {
-        var self = (Point)value;
-        writer.WriteField("X", GobFieldType.Int, self.X);
-        writer.WriteField("Y", GobFieldType.Int, self.Y);
-    }
 }
 ```
 
@@ -525,17 +506,16 @@ threads building two mutually recursive types cannot deadlock. A property of a
 - Target .NET Standard 2.0 (required for Roslyn source generators).
 - Use incremental source generator API (`IIncrementalGenerator`), not the legacy `ISourceGenerator`, for build performance.
 - Emit diagnostics:
-  - `GOB001` — `[GobStruct]` class is not `partial`.
+  - `GOB001` (warning) — `[GobStruct]` type is not `partial`; reflection derives its schema.
   - `GOB002` — Mixed `[GobField(Order = N)]` usage (some set, some not).
   - `GOB003` — Unsupported property type (e.g., `BigInteger`, `IntPtr`).
   - `GOB004` — `[GobStruct]` on abstract class or interface.
 - Skip properties with `[GobField(Ignore = true)]`.
-- Include a `GobDotNet.IGobStructGenerated` interface in the runtime library that generated types implement. `GobSchema.For<T>()` checks this interface first, falling back to reflection only if absent.
+- Include a `GobDotNet.IGobStructGenerated` interface (`static abstract GobSchema Schema { get; }`) in the runtime library that generated types implement. `GobSchema.For<T>()` and `GobSchema.For(Type)` return the generated schema first, falling back to reflection only if absent.
 
 ### User-facing effects
 
-- Projects that don't mark classes `partial` fall back to reflection silently. No behavioral difference except slower startup and no AOT support.
-- Classes with the generator enabled work under NativeAOT/trimming.
+- Types not marked `partial` get a `GOB001` warning and a schema derived by reflection, with no behavioral difference.
 - Build-time validation catches common mistakes before runtime.
 
 ---
@@ -1500,7 +1480,7 @@ Documented limitations (equivalent to those in the Python port plus C#-specific 
 
 ## Out of Scope (For Now)
 
-- AOT / NativeAOT compatibility without source generator (reflection fallback path).
+- Trim and NativeAOT safety for `[GobStruct]` classes: their properties are read and set by reflection, source generator or not. Use `GobObject` and explicit schemas there.
 - Async streaming API (`EncodeAsync`, `DecodeAsync`).
 - Go interface types other than `interface{}` (typed interfaces).
 - `chan`, `func`, pointer types (not encoded by gob).

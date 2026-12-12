@@ -11,8 +11,9 @@ Any byte stream produced by Go's encoder decodes correctly in C#. Any byte strea
 produced by gobdotnet decodes correctly in Go. Wire fidelity is the top priority:
 where Go's implementation has a quirk, gobdotnet reproduces it rather than "fixing" it.
 
-**Targets:** .NET 10, no external runtime dependencies, NativeAOT-compatible via the
-source generator.
+**Targets:** .NET 10, no external runtime dependencies. Encoding and decoding
+`GobObject` values with explicit schemas does not read properties by reflection;
+`[GobStruct]` classes are read and filled by reflection (see [Source generator](06-source-generator.md#what-still-uses-reflection)).
 
 ## At a glance
 
@@ -59,7 +60,7 @@ re-encodes to what Go sent.
 | `string` | `string` | |
 | `[]byte` | `byte[]` | |
 | `[]T` | `List<T>` or `T[]` | Decodes as `List<object?>`; any `IEnumerable<T>` encodes |
-| `[N]T` | fixed-length array via `GobFieldType.ArrayOf` | Length is not preserved on decode |
+| `[N]T` | `object?[]` of length N; encode via `GobFieldType.ArrayOf` | A C# array property derives as a slice |
 | `map[K]V` | `Dictionary<K, V>` | Decodes as `Dictionary<object, object?>` |
 | `struct` | `[GobStruct]` POCO or `GobObject` | POCO requires registration |
 | `interface{}` | `object?` | Concrete value embedded; structs become `GobObject` |
@@ -74,5 +75,5 @@ re-encodes to what Go sent.
 - [Schemas](schemas) — describe your Go types to gobdotnet.
 - [Encoding](encoding) and [Decoding](decoding) — the two halves of the API.
 - [Codecs](codecs) — `time.Time`, `uuid.UUID`, and your own marshaler types.
-- [Source generator](source-generator) — compile-time schemas and AOT support.
+- [Source generator](source-generator) — compile-time schemas and validation.
 - [Wire format notes](wire-format) — compatibility details and limitations.

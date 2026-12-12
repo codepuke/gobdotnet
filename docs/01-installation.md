@@ -11,6 +11,7 @@ As a git submodule:
 ```sh
 git submodule add https://github.com/codepuke/gobdotnet.git external/gobdotnet
 git -C external/gobdotnet checkout v0.1.0
+git add .gitmodules external/gobdotnet   # record the tag's commit, not main's
 ```
 
 or as a plain clone:
@@ -27,7 +28,7 @@ generator as an analyzer, from `MyApp.csproj`:
 ```xml
 <ItemGroup>
   <ProjectReference Include="../external/gobdotnet/GobDotNet/GobDotNet.csproj" />
-  <!-- Optional: source generator for AOT support and compile-time validation -->
+  <!-- Optional: source generator for compile-time schemas and validation -->
   <ProjectReference Include="../external/gobdotnet/GobDotNet.SourceGenerators/GobDotNet.SourceGenerators.csproj"
                     OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
 </ItemGroup>
@@ -36,9 +37,10 @@ generator as an analyzer, from `MyApp.csproj`:
 The paths are relative to the `.csproj`; adjust them if the checkout lives elsewhere.
 To upgrade, check out a newer tag and rebuild. Release notes are in `CHANGELOG.md`.
 
-The second reference is optional but recommended. Without it, `[GobStruct]` classes
-still work through a reflection fallback; with it, schemas are computed at compile
-time and the library is NativeAOT-compatible. See [Source generator](source-generator).
+The second reference is optional but recommended. Without it, `[GobStruct]` types
+still work, their schemas derived by reflection; with it, schemas are built at compile
+time from declaration order, and mistakes such as a mixed `[GobField(Order)]` are
+build errors. See [Source generator](06-source-generator.md).
 
 The library itself takes **no external runtime dependencies** — BCL only.
 

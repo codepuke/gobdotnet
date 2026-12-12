@@ -4,7 +4,7 @@ A pure C# encoder and decoder for Go's [`encoding/gob`](https://pkg.go.dev/encod
 
 Any byte stream produced by Go's encoder decodes correctly in C#. Any byte stream produced by gobdotnet decodes correctly in Go.
 
-**Targets:** .NET 10, no external runtime dependencies, NativeAOT-compatible via source generator.
+**Targets:** .NET 10, no external runtime dependencies. Encoding and decoding `GobObject` values with explicit schemas does not read properties by reflection; `[GobStruct]` classes are read and filled by reflection (see [Source Generator](#source-generator)).
 
 ---
 
@@ -76,6 +76,7 @@ gobdotnet is not published to NuGet, and no package is planned for now. Add it t
 ```sh
 git submodule add https://github.com/codepuke/gobdotnet.git external/gobdotnet
 git -C external/gobdotnet checkout v0.1.0
+git add .gitmodules external/gobdotnet   # record the tag's commit, not main's
 ```
 
 or as a plain clone:
@@ -89,7 +90,7 @@ Keep the checkout outside your project's folder, since the SDK compiles every `.
 ```xml
 <ItemGroup>
   <ProjectReference Include="../external/gobdotnet/GobDotNet/GobDotNet.csproj" />
-  <!-- Optional: source generator for AOT support and compile-time validation -->
+  <!-- Optional: source generator for compile-time schemas and validation -->
   <ProjectReference Include="../external/gobdotnet/GobDotNet.SourceGenerators/GobDotNet.SourceGenerators.csproj"
                     OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
 </ItemGroup>
@@ -203,7 +204,7 @@ A registered class gets each field by Go field name (`[GobField(Name)]` honoured
 | `string` | `string` | Must be valid UTF-8 unless `StringErrors` is `Replace` |
 | `[]byte` | `byte[]` | |
 | `[]T` | `List<T>` or `T[]` | Decoded as `List<object?>`; any `IEnumerable<T>` encodes |
-| `[N]T` | fixed-length array via `GobFieldType.ArrayOf` | Length not preserved in decoded value |
+| `[N]T` | `object?[]` of length N; encode via `GobFieldType.ArrayOf` | A C# array property derives as a slice |
 | `map[K]V` | `Dictionary<K, V>` | Decoded as `Dictionary<object, object?>` |
 | `struct` | `[GobStruct]` POCO or `GobObject` | POCO requires registration |
 | `interface{}` | `object?` | Concrete value embedded; structs become `GobObject` |
@@ -218,7 +219,7 @@ A registered class gets each field by Go field name (`[GobField(Name)]` honoured
 
 ### [GobStruct] Attribute
 
-The primary way to define an encodable struct. Add `partial` to enable the source generator (recommended for correctness and AOT compatibility).
+The primary way to define an encodable struct. Add `partial` to enable the source generator, which builds the schema at compile time from declaration order (recommended).
 
 ```csharp
 [GobStruct("Point")]          // Go type name on the wire
@@ -326,25 +327,24 @@ var decoded = Gob.Decode<GobObject>(encoded);
 
 ## Source Generator
 
-The `GobDotNet.SourceGenerators` project is an incremental Roslyn source generator that runs at compile time on any `partial` class decorated with `[GobStruct]`.
+The `GobDotNet.SourceGenerators` project is an incremental Roslyn source generator that runs at compile time on any `partial` type decorated with `[GobStruct]`: a `class`, `struct`, `record` or `record struct`, generic or not, nested in other `partial` types or not. The generated part repeats the declaration's own keyword.
 
-**What it generates** for each eligible class:
+**What it generates** for each eligible type: a `GobSchema` derived from property declaration order (reliable, unlike `MetadataToken` ordering from reflection), built on first use, cached, and exposed through `IGobStructGenerated.Schema`. A type that refers to itself (`Node? Next`) or to another type that refers back gets a schema that refers to itself: the schema is made visible to its own type before its fields are filled in, under one lock shared by every generated type.
 
-- A `GobSchema` derived from property declaration order (reliable, unlike `MetadataToken` ordering from reflection), built on first use and cached. A class that refers to itself (`Node? Next`) or to another class that refers back gets a schema that refers to itself: the schema is made visible to its own class before its fields are filled in, under one lock shared by every generated class.
-- An `IGobStructGenerated` interface implementation with `CreateFromFields` and `WriteFields` — pure code with no reflection at runtime, fully NativeAOT-compatible.
+`GobSchema.For<T>()` and `GobSchema.For(Type)` return the generated schema when there is one, falling back to reflection only for types that are not `partial`.
 
-`GobSchema.For<T>()` checks for `IGobStructGenerated` first and uses the generated schema, falling back to reflection only for non-`partial` classes.
+The generator supplies schemas only. Reading a `[GobStruct]` value's properties to encode it, and filling a class registered with `Register<T>` to decode into it, go through reflection whether the type is `partial` or not, so those paths are not trim- or NativeAOT-safe. `GobObject` values and dictionaries with an explicit `GobSchema` do not read properties by reflection.
 
 **Compile-time diagnostics:**
 
-| Code | Condition |
-|------|-----------|
-| `GOB001` | `[GobStruct]` class is not `partial` — source generator cannot extend it |
-| `GOB002` | Mixed `[GobField(Order = N)]` usage — some properties have `Order`, others don't |
-| `GOB003` | Unsupported property type (e.g., `BigInteger`) |
-| `GOB004` | `[GobStruct]` on an abstract class or interface |
+| Code | Severity | Condition |
+|------|----------|-----------|
+| `GOB001` | Warning | `[GobStruct]` type is not `partial`, so the source generator cannot extend it |
+| `GOB002` | Error | Mixed `[GobField(Order = N)]` usage: some properties have `Order`, others don't |
+| `GOB003` | Error | Unsupported property type (e.g., `BigInteger`) |
+| `GOB004` | Error | `[GobStruct]` on an abstract class or interface |
 
-Non-`partial` classes silently fall back to reflection; `GOB001` is informational, not an error.
+A type that is not `partial` falls back to reflection and keeps working; `GOB001` is a warning, not an error. Suppress it with `#pragma warning disable GOB001` where that is intended.
 
 ---
 
@@ -630,7 +630,7 @@ Measured on Apple M3 Max, .NET 10.0.5, BenchmarkDotNet short job. Compared again
 - **Map keys use .NET equality.** Every map decodes to `Dictionary<object, object?>`, so Go keys that are distinct in Go but equal in .NET collapse into one entry, holding the value read last: integers of different Go types with the same value in a `map[any]V` (`int(1)` and `int64(1)` both decode to `1L`), and NaN keys, which Go keeps apart because NaN never equals itself. Struct and array keys decode to `GobObject` and `object?[]`, which compare by reference, so finding one by value means iterating.
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model them.
 - **No `BigInteger`.** Throws `GobEncodeException` at schema derivation — fail-loud.
-- **Array length not preserved on decode.** Go `[3]int` decodes to `object?[3]`; the fixed-length annotation is lost (re-encoding with `GobFieldType.ArrayOf` restores wire fidelity).
+- **Arrays need a schema to encode.** Go `[3]int` decodes to an `object?[]` of length 3 (a slice decodes to `List<object?>`), but the element type is not kept, and a C# array property derives as a slice. To send a Go array, describe the field as `GobFieldType.ArrayOf(GobFieldType.Int, length: 3)`.
 - **`time.Duration` precision.** `TimeSpan` has 100 ns tick precision; sub-tick nanoseconds are truncated on decode.
 - **`time.Time` values `DateTimeOffset` cannot hold** (years outside 1 to 9999, offsets beyond ±14 hours or not in whole minutes) decode as `GobEncoded`, which re-encodes unchanged.
 - **Zone name loss.** Go's IANA zone name does not survive a round-trip through `DateTimeOffset`.
@@ -670,7 +670,7 @@ cd GobDotNet.Tests && go run ./go_verify struct_simple < testdata/struct_simple.
 **Solution layout:**
 
 ```
-GobDotNet/                   Library (net10.0, no external deps, AOT-compatible)
+GobDotNet/                   Library (net10.0, no external deps)
 GobDotNet.SourceGenerators/  [GobStruct] → compile-time schema (netstandard2.0)
 GobDotNet.Tests/             xUnit + FsCheck + Go cross-validation
 GobDotNet.Benchmarks/        BenchmarkDotNet vs. Newtonsoft.Json

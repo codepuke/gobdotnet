@@ -68,36 +68,6 @@ public partial class SourceGeneratorTests
     }
 
     [Fact]
-    public void GeneratorPath_CreateFromFields_ReturnsCorrectValues()
-    {
-        var fields = new Dictionary<string, object?> { ["X"] = 7L, ["Y"] = -3L };
-        var obj = Invoke_CreateFromFields<GenPoint>(fields);
-        var pt = Assert.IsType<GenPoint>(obj);
-        Assert.Equal(7L, pt.X);
-        Assert.Equal(-3L, pt.Y);
-    }
-
-    [Fact]
-    public void GeneratorPath_CreateFromFields_UsesZeroForMissingFields()
-    {
-        var obj = Invoke_CreateFromFields<GenPoint>(new Dictionary<string, object?>());
-        var pt = Assert.IsType<GenPoint>(obj);
-        Assert.Equal(0L, pt.X);
-        Assert.Equal(0L, pt.Y);
-    }
-
-    [Fact]
-    public void GeneratorPath_WriteFields_EmitsAllFields()
-    {
-        var pt = new GenPoint { X = 11L, Y = 22L };
-        var captures = new List<(string Name, GobFieldType Type, object? Value)>();
-        Invoke_WriteFields<GenPoint>(pt, new CaptureWriter(captures));
-        Assert.Equal(2, captures.Count);
-        Assert.Equal(("X", GobFieldType.Int, (object?)11L), captures[0]);
-        Assert.Equal(("Y", GobFieldType.Int, (object?)22L), captures[1]);
-    }
-
-    [Fact]
     public void GeneratorPath_RoundTrip_EncodeDecodeViaDict()
     {
         var schema = GobSchema.For<GenPoint>();
@@ -207,6 +177,122 @@ namespace Test {
     public abstract partial class AbstractType { public long X { get; set; } }
 }");
         Assert.Contains(diags, d => d.Id == "GOB004");
+    }
+
+    // ── The declaration's own keyword ─────────────────────────────────────────
+
+    // A class, struct, record and record struct, each at the top level and nested
+    // in a containing type of every kind, plus a generic type in a generic one.
+    private const string KindsSource = @"
+#nullable enable
+using System;
+using GobDotNet;
+namespace Test {
+    [GobStruct(""C"")] public partial class C { public long X { get; set; } }
+    [GobStruct(""S"")] public partial struct S { public long X { get; set; } }
+    [GobStruct(""R"")] public partial record R { public long X { get; set; } }
+    [GobStruct(""RC"")] public partial record class RC { public long X { get; set; } }
+    [GobStruct(""RS"")] public partial record struct RS { public long X { get; set; } }
+    [GobStruct(""RRS"")] public readonly partial record struct RRS(long X);
+
+    public partial class OuterClass { [GobStruct(""InC"")] public partial struct InC { public long X { get; set; } } }
+    public partial struct OuterStruct { [GobStruct(""InS"")] public partial record InS { public long X { get; set; } } }
+    public partial record OuterRecord { [GobStruct(""InR"")] public partial record struct InR { public long X { get; set; } } }
+    public partial record struct OuterRecordStruct { [GobStruct(""InRS"")] public partial class InRS { public long X { get; set; } } }
+    public partial interface IOuter { [GobStruct(""InI"")] public partial class InI { public long X { get; set; } } }
+
+    public partial class Outer<TOuter> { [GobStruct(""Box"")] public partial class Box<T> { public long X { get; set; } } }
+    [GobStruct(""Pair"")] public partial record struct Pair<TFirst, TSecond> { public long X { get; set; } }
+
+    [GobStruct(""Stamped"")]
+    public partial class Stamped
+    {
+        public DateTimeOffset At { get; set; }
+        public Guid ID { get; set; }
+        public byte[]? Raw { get; set; }
+    }
+}";
+
+    public static TheoryData<string, string> Declarations => new()
+    {
+        { "Test.C", "partial class C : global::GobDotNet.IGobStructGenerated" },
+        { "Test.S", "partial struct S : global::GobDotNet.IGobStructGenerated" },
+        { "Test.R", "partial record R : global::GobDotNet.IGobStructGenerated" },
+        { "Test.RC", "partial record RC : global::GobDotNet.IGobStructGenerated" },
+        { "Test.RS", "partial record struct RS : global::GobDotNet.IGobStructGenerated" },
+        { "Test.RRS", "partial record struct RRS : global::GobDotNet.IGobStructGenerated" },
+        { "Test.OuterClass.InC", "partial class OuterClass" },
+        { "Test.OuterClass.InC", "partial struct InC : global::GobDotNet.IGobStructGenerated" },
+        { "Test.OuterStruct.InS", "partial struct OuterStruct" },
+        { "Test.OuterStruct.InS", "partial record InS : global::GobDotNet.IGobStructGenerated" },
+        { "Test.OuterRecord.InR", "partial record OuterRecord" },
+        { "Test.OuterRecord.InR", "partial record struct InR : global::GobDotNet.IGobStructGenerated" },
+        { "Test.OuterRecordStruct.InRS", "partial record struct OuterRecordStruct" },
+        { "Test.OuterRecordStruct.InRS", "partial class InRS : global::GobDotNet.IGobStructGenerated" },
+        { "Test.IOuter.InI", "partial interface IOuter" },
+        { "Test.Outer_1.Box_1", "partial class Outer<TOuter>" },
+        { "Test.Outer_1.Box_1", "partial class Box<T> : global::GobDotNet.IGobStructGenerated" },
+        { "Test.Pair_2", "partial record struct Pair<TFirst, TSecond> : global::GobDotNet.IGobStructGenerated" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Declarations))]
+    public void Generator_EmitsTheDeclarationsOwnKeyword(string file, string header)
+    {
+        var (_, run) = RunGenerator(KindsSource);
+        string text = run.GeneratedTrees.Single(t => t.FilePath.EndsWith(file + ".GobDotNet.g.cs")).GetText().ToString();
+        Assert.Contains(header, text);
+    }
+
+    [Fact]
+    public void Generator_EveryKindOfType_CompilesCleanly()
+    {
+        var (output, run) = RunGenerator(KindsSource);
+
+        Assert.Equal(14, run.GeneratedTrees.Length);
+        Assert.Empty(run.Diagnostics);
+        Assert.Empty(output.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning));
+    }
+
+    [Fact]
+    public void Generator_EveryKindOfType_SchemaAtRunTime()
+    {
+        var (output, _) = RunGenerator(KindsSource);
+        using var image = new MemoryStream();
+        Assert.True(output.Emit(image).Success);
+
+        var context = new System.Runtime.Loader.AssemblyLoadContext("kinds-generator-test", isCollectible: true);
+        try
+        {
+            image.Position = 0;
+            var assembly = context.LoadFromStream(image);
+            foreach (var (type, name) in new[]
+            {
+                ("Test.S", "S"), ("Test.RS", "RS"), ("Test.RRS", "RRS"), ("Test.OuterStruct+InS", "InS"),
+                ("Test.Outer`1+Box`1", "Box"), ("Test.Pair`2", "Pair"),
+            })
+            {
+                var t = assembly.GetType(type)!;
+                if (t.IsGenericTypeDefinition)
+                    t = t.MakeGenericType(t.GetGenericArguments().Select(_ => typeof(long)).ToArray());
+                var schema = GobSchema.For(t);
+                Assert.Equal(name, schema.Name);
+                Assert.Equal("X", Assert.Single(schema.Fields).Name);
+                Assert.True(typeof(IGobStructGenerated).IsAssignableFrom(t));
+            }
+
+            var stamped = GobSchema.For(assembly.GetType("Test.Stamped")!);
+            Assert.Equal(["At", "ID", "Raw"], stamped.Fields.Select(f => f.Name));
+            var at = Assert.IsType<MarshalerFieldType>(stamped.Fields[0].Type);
+            Assert.Equal(("Time", "gob"), (at.GoTypeName, at.MarshalerKind));
+            var id = Assert.IsType<MarshalerFieldType>(stamped.Fields[1].Type);
+            Assert.Equal(("UUID", "binary"), (id.GoTypeName, id.MarshalerKind));
+            Assert.Same(GobFieldType.Bytes, stamped.Fields[2].Type);
+        }
+        finally
+        {
+            context.Unload();
+        }
     }
 
     // ── Recursive types: the generated code itself ────────────────────────────
@@ -350,19 +436,6 @@ namespace Test {
     public class EquivPoint { public long X { get; set; } public long Y { get; set; } }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
-
-    private static object Invoke_CreateFromFields<T>(IReadOnlyDictionary<string, object?> fields)
-        where T : IGobStructGenerated => T.CreateFromFields(fields);
-
-    private static void Invoke_WriteFields<T>(object value, IGobFieldWriter writer)
-        where T : IGobStructGenerated => T.WriteFields(value, writer);
-
-    private sealed class CaptureWriter(List<(string, GobFieldType, object?)> captures)
-        : IGobFieldWriter
-    {
-        public void WriteField(string name, GobFieldType type, object? value)
-            => captures.Add((name, type, value));
-    }
 
     /// <summary>Runs the generator over <paramref name="source"/>; returns the compilation with its output added.</summary>
     private static (Compilation Output, GeneratorDriverRunResult Run) RunGenerator(string source)

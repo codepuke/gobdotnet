@@ -136,32 +136,30 @@ public sealed class GobSchema
 
     /// <summary>
     /// The schema of a <c>[GobStruct]</c> type: the one the source generator emitted
-    /// for a <c>partial</c> class, or else one derived by reflection, as
-    /// <see cref="For(Type)"/> does.
+    /// for a <c>partial</c> type, or else one derived by reflection.
     /// </summary>
     public static GobSchema For<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.NonPublicProperties)] T>() where T : class
-    {
-        // Source generator path: use the __GobSchema property emitted at compile time.
-        if (typeof(IGobStructGenerated).IsAssignableFrom(typeof(T)))
-        {
-            var property = typeof(T).GetProperty("__GobSchema",
-                BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly);
-            if (property?.GetValue(null) is GobSchema generated)
-                return generated;
-        }
-        return For(typeof(T));
-    }
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.NonPublicProperties)] T>() => For(typeof(T));
 
     /// <summary>
-    /// Derives the schema of a <c>[GobStruct]</c> type by reflection. A type that leads
+    /// The schema of a <c>[GobStruct]</c> type: the one the source generator emitted
+    /// for a <c>partial</c> type, or else one derived by reflection. A type that leads
     /// back to itself through its properties, directly (<c>Node? Next</c>) or through
     /// other types, gets a schema that refers to itself, as Go's
     /// <c>type Node struct { Next *Node }</c> does on the wire.
     /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Reflection path for [GobStruct] types, whose properties the encoder and decoder " +
+                        "also reach by reflection; trimmed and NativeAOT apps use GobObject and explicit schemas.")]
     public static GobSchema For(Type t)
     {
         ArgumentNullException.ThrowIfNull(t);
+        // Source generator path: the __GobSchema property emitted at compile time. A
+        // type that only inherits IGobStructGenerated has none of its own.
+        if (typeof(IGobStructGenerated).IsAssignableFrom(t)
+            && t.GetProperty("__GobSchema", BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                ?.GetValue(null) is GobSchema generated)
+            return generated;
         return Derive(t, []);
     }
 
@@ -492,18 +490,13 @@ public sealed class GobFieldAttribute : Attribute
     public bool Ignore { get; init; }
 }
 
-/// <summary>Receives field writes from <see cref="IGobStructGenerated.WriteFields"/>.</summary>
-public interface IGobFieldWriter
-{
-    void WriteField(string name, GobFieldType type, object? value);
-}
-
-/// <summary>Marker interface implemented by source-generator output.</summary>
+/// <summary>
+/// Implemented by the source generator on every <c>partial</c> <c>[GobStruct]</c>
+/// type: the schema it built at compile time from the type's declaration.
+/// </summary>
 public interface IGobStructGenerated
 {
     static abstract GobSchema Schema { get; }
-    static abstract object CreateFromFields(IReadOnlyDictionary<string, object?> fields);
-    static abstract void WriteFields(object value, IGobFieldWriter writer);
 }
 
 internal static class GobFieldTypeHelper
@@ -515,7 +508,7 @@ internal static class GobFieldTypeHelper
     /// given, else by declaration.
     /// </summary>
     [UnconditionalSuppressMessage("Trimming", "IL2070",
-        Justification = "Reflection fallback path. AOT users should use the source generator.")]
+        Justification = "Reflection path for [GobStruct] types; trimmed and NativeAOT apps use GobObject and explicit schemas.")]
     internal static IReadOnlyList<(string Name, PropertyInfo Property)> GobProperties(Type t)
     {
         var props = t.GetProperties(BindingFlags.Public | BindingFlags.Instance)

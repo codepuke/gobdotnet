@@ -79,9 +79,10 @@ the whole point. These are the details that most often surprise people.
   them.
 - **No `BigInteger`.** Throws `GobEncodeException` at schema derivation — fail loud,
   never silently truncate.
-- **Array length is not preserved on decode.** Go `[3]int` decodes to `object?[3]`
-  and the fixed-length annotation is lost. Re-encoding with `GobFieldType.ArrayOf`
-  restores wire fidelity.
+- **Arrays need a schema to encode.** Go `[3]int` decodes to an `object?[]` of
+  length 3 (a slice decodes to `List<object?>`), but the element type is not kept,
+  and a C# array property derives as a slice. To send a Go array, describe the field
+  as `GobFieldType.ArrayOf(GobFieldType.Int, length: 3)`.
 - **`time.Duration` precision.** `TimeSpan` has 100 ns tick precision; sub-tick
   nanoseconds are truncated on decode.
 - **`time.Time` values `DateTimeOffset` cannot hold** (years outside 1 to 9999,
