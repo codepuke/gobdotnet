@@ -27,7 +27,7 @@ dec.RegisterCodec("Time", TimeCodec.Instance);
 
 ## Structs become `GobObject`
 
-With no registered C# type, a Go struct decodes to a `GobObject` — a read-only
+With no registered C# type, a Go struct decodes to a `GobObject`, a read-only
 dictionary that also carries the Go type name and the schema needed to re-encode it.
 
 :::examples decode-struct
@@ -67,9 +67,9 @@ property, or a `GobEncoded` for a `DateTimeOffset` property when no codec produc
 `Decode()` throws `EndOfStreamException` when the stream is exhausted; `TryDecode`
 returns `false` instead. End of stream is never swallowed silently.
 
-Only a stream that ends exactly between values counts. A stream cut anywhere else —
-inside a message, inside a length prefix, or after a value's type definitions but
-before the value — is malformed, and `Decode()` throws `GobDecodeException`, as Go
+Only a stream that ends exactly between values counts. A stream cut anywhere else
+(inside a message, inside a length prefix, or after a value's type definitions but
+before the value) is malformed, and `Decode()` throws `GobDecodeException`, as Go
 reports `io.ErrUnexpectedEOF`. `TryDecode` throws too: `false` always means a clean
 end.
 
@@ -253,7 +253,7 @@ GobException : Exception
 
 ## Thread safety
 
-`GobDecoder` serializes concurrent calls through an internal lock — `Decode`,
+`GobDecoder` serializes concurrent calls through an internal lock: `Decode`,
 `TryDecode`, `Register`, and `RegisterCodec` all share it per instance.
 
 ```csharp

@@ -49,7 +49,7 @@ It behaves like a read-only dictionary with string keys, and carries the Go type
 
 **`GobSchema`** describes a struct type: its Go name and an ordered list of
 `(string Name, GobFieldType Type)` field descriptors. Derive one automatically from a
-`[GobStruct]` class, or build it by hand — see [Schemas](02-schemas.md).
+`[GobStruct]` class, or build it by hand; see [Schemas](02-schemas.md).
 
 **`GobFieldType`** is the type descriptor for a single field: `GobFieldType.Int`,
 `GobFieldType.String`, `GobFieldType.SliceOf(...)`, and so on. These correspond
@@ -58,7 +58,7 @@ directly to Go's wire type ids.
 **`GobEncoded`** wraps the raw bytes of a Go type implementing `GobEncoder`,
 `BinaryMarshaler`, or `TextMarshaler` when no C# codec is registered for it, or when
 the codec cannot represent the value. Inspect `.TypeName`, `.Kind` and `.Data`, or
-register a codec to get a typed value instead — see [Codecs](05-codecs.md). Either way it
+register a codec to get a typed value instead; see [Codecs](05-codecs.md). Either way it
 re-encodes to what Go sent.
 
 ## Type mapping
@@ -87,9 +87,9 @@ re-encodes to what Go sent.
 
 ## Where to go next
 
-- [Installation](01-installation.md) — add the library to your solution.
-- [Schemas](02-schemas.md) — describe your Go types to gobdotnet.
-- [Encoding](03-encoding.md) and [Decoding](04-decoding.md) — the two halves of the API.
-- [Codecs](05-codecs.md) — `time.Time`, `uuid.UUID`, and your own marshaler types.
-- [Source generator](06-source-generator.md) — compile-time schemas and validation.
-- [Wire format notes](07-wire-format.md) — compatibility details and limitations.
+- [Installation](01-installation.md): add the library to your solution.
+- [Schemas](02-schemas.md): describe your Go types to gobdotnet.
+- [Encoding](03-encoding.md) and [Decoding](04-decoding.md): the two halves of the API.
+- [Codecs](05-codecs.md): `time.Time`, `uuid.UUID`, and your own marshaler types.
+- [Source generator](06-source-generator.md): compile-time schemas and validation.
+- [Wire format notes](07-wire-format.md): compatibility details and limitations.

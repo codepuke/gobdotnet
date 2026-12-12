@@ -8,13 +8,13 @@ namespace GobDotNet.Tests;
 /// below (see <c>SYNCING.md</c> in the codepuke repo for the marker contract).
 ///
 /// <para>These are real tests: they compile and run in CI, so a published snippet can
-/// never drift from the API. Every marked region is written to read as documentation —
+/// never drift from the API. Every marked region is written to read as documentation:
 /// assertions live outside the markers wherever they would clutter the extracted code.</para>
 ///
 /// <para><b>Topic ids are shared across the four ports</b> (gobspect/Go, gobts/TypeScript,
 /// pygob/Python, gobdotnet/C#). A topic renders as one tabbed block on the site, so the
 /// variants should do the same thing with the same data. A topic id may appear at most
-/// once per file and at most once per language across all repos — keeping every C#
+/// once per file and at most once per language across all repos; keeping every C#
 /// snippet in this one file makes that trivially auditable.</para>
 /// </summary>
 public class ExampleSnippets
@@ -248,7 +248,7 @@ public class ExampleSnippets
         byte[] data = File.ReadAllBytes(TestDataPath("scalar_uuid.gob"));
 
         // snippet:start uuid-values
-        // Works with google/uuid, gofrs/uuid, and satori/go.uuid alike — all three
+        // Works with google/uuid, gofrs/uuid, and satori/go.uuid alike: all three
         // marshal to the same 16-byte RFC 4122 big-endian form.
         var id = Gob.Decode<Guid>(data, DefaultCodecs.All);
         // snippet:end

@@ -38,7 +38,7 @@ public partial class Person
 
 Field ordering on the wire **must** match the Go struct's source declaration order.
 Use `[GobField(Order = N)]` when your C# property order differs from Go's. If any
-property sets `Order`, all of them must — otherwise the generator reports `GOB002`.
+property sets `Order`, all of them must, or the generator reports `GOB002`.
 
 ## An explicit `GobSchema`
 
@@ -106,7 +106,7 @@ to share across threads without synchronization.
 
 ## Semantic types
 
-Go programs often use named primitives — `type Status string`, `type Count int64`.
+Go programs often use named primitives, such as `type Status string` and `type Count int64`.
 A semantic type converts your C# type to the underlying wire primitive on the way out:
 
 :::examples semantic-type

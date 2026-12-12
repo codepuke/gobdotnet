@@ -14,7 +14,7 @@ A stream Go's encoder writes decodes in C#, and a stream gobdotnet writes decode
 - [Installation](#installation)
 - [Core Concepts](#core-concepts)
 - [API Reference](#api-reference)
-  - [Gob — Convenience Functions](#gob--convenience-functions)
+  - [Gob: Convenience Functions](#gob-convenience-functions)
   - [GobEncoder](#gobencoder)
   - [GobDecoder](#gobdecoder)
 - [Type Mapping](#type-mapping)
@@ -23,7 +23,7 @@ A stream Go's encoder writes decodes in C#, and a stream gobdotnet writes decode
   - [Explicit GobSchema](#explicit-gobschema)
   - [GobFieldType Descriptors](#gobfieldtype-descriptors)
 - [Source Generator](#source-generator)
-- [Codecs — time.Time and uuid.UUID](#codecs--timetime-and-uuiduuid)
+- [Codecs: time.Time and uuid.UUID](#codecs-timetime-and-uuiduuid)
 - [Interface Values](#interface-values)
 - [Custom Codecs](#custom-codecs)
 - [Semantic Types](#semantic-types)
@@ -114,7 +114,7 @@ The paths are relative to the `.csproj`; adjust them if the checkout lives elsew
 
 ## API Reference
 
-### Gob — Convenience Functions
+### Gob: Convenience Functions
 
 One-shot helpers that create a fresh encoder/decoder per call. Inherently thread-safe.
 
@@ -137,7 +137,7 @@ T Gob.Decode<T>(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs = nu
 
 ### GobEncoder
 
-Stream-oriented, thread-safe encoder. Keeps type definition state across multiple `Encode` calls — the same type ID is reused for the same schema, matching Go's wire protocol.
+Stream-oriented, thread-safe encoder. Keeps type definition state across multiple `Encode` calls: the same type ID is reused for the same schema, matching Go's wire protocol.
 
 ```csharp
 // Construction
@@ -158,7 +158,7 @@ enc.RegisterCodec("MyType", myCodec);                    // custom marshaler cod
 
 ### GobDecoder
 
-Stream-oriented, thread-safe decoder. Maintains a type registry across calls — type definitions received in earlier messages are reused in later ones.
+Stream-oriented, thread-safe decoder. Maintains a type registry across calls: type definitions received in earlier messages are reused in later ones.
 
 ```csharp
 // Construction
@@ -307,7 +307,7 @@ GobFieldType.Marshaler("Time", "gob")     // Go time.Time (implements GobEncoder
 GobFieldType.Marshaler("UUID", "binary")  // uuid.UUID (implements BinaryMarshaler)
 ```
 
-**Duration example** — `GobFieldType.Duration` converts `TimeSpan` to and from Go's `int64` nanoseconds on the wire:
+**Duration example:** `GobFieldType.Duration` converts `TimeSpan` to and from Go's `int64` nanoseconds on the wire:
 
 ```csharp
 var schema = new GobSchema("Event",
@@ -348,7 +348,7 @@ A type that is not `partial` falls back to reflection and keeps working; `GOB001
 
 ---
 
-## Codecs — time.Time and uuid.UUID
+## Codecs: time.Time and uuid.UUID
 
 Go's `time.Time` and UUID types implement marshaler interfaces. Pass `DefaultCodecs.All` to the encoder/decoder to handle them automatically:
 
@@ -375,7 +375,7 @@ A decoded struct re-encodes to what Go sent, with or without codecs: its schema 
 
 **GuidCodec** (`DefaultCodecs.All["UUID"]`):
 - Decodes Go `uuid.UUID` (16-byte RFC 4122 big-endian) → `Guid`.
-- Compatible with `github.com/google/uuid`, `github.com/gofrs/uuid`, and `github.com/satori/go.uuid` — all produce the same wire format.
+- Compatible with `github.com/google/uuid`, `github.com/gofrs/uuid`, and `github.com/satori/go.uuid`: all produce the same wire format.
 - Uses `new Guid(span, bigEndian: true)` (.NET 8+) for direct big-endian construction.
 
 ---
@@ -560,7 +560,7 @@ GobException : Exception
 
 Damaged or hostile input always throws `GobDecodeException`: forged counts and lengths, type IDs outside the `int` range or never defined, duplicate type definitions, and each of the [limits](docs/04-decoding.md#limits): messages of 1 GiB or more, more struct fields than the zero-value budget allows (1,048,576 plus 64 per byte of message body), and values nested more than 10,000 levels deep (fewer when the thread's stack runs short, since a `StackOverflowException` would end the process). Counts never drive an allocation on their own.
 
-`BigInteger` as a `[GobStruct]` property type throws `GobEncodeException` at schema derivation — fail-loud, not silent truncation.
+`BigInteger` as a `[GobStruct]` property type throws `GobEncodeException` at schema derivation: fail loud, not silent truncation.
 
 ---
 
@@ -575,7 +575,7 @@ Parallel.ForEach(items, item => enc.Encode(item));
 
 // Safe: multiple threads decoding from the same decoder
 var dec = new GobDecoder(sharedStream);
-// Note: each Decode() call returns the next value — concurrent calls
+// Note: each Decode() call returns the next value, so concurrent calls
 // get different values, not the same value duplicated.
 ```
 
@@ -611,12 +611,12 @@ Measured on Apple M3 Max, .NET 10.0.5, BenchmarkDotNet short job. Compared again
 
 ## Wire Format Compatibility Notes
 
-- **User type IDs start at 65.** Go's `encoding/gob` constant is `firstUserId = 64`, and the first type Go defines gets ID 64; gobdotnet starts one higher, which Go's decoder accepts, since any unused ID from 64 up is valid. Because Go's in-process type registry accumulates IDs across multiple encode calls, a fresh C# encoder and an in-process Go encoder assign different IDs to the same struct — even though the decoded values are identical. Struct output must be validated by decoding and comparing values structurally, not byte-for-byte. Byte-level comparison is only reliable for scalars, which carry no user type IDs.
+- **User type IDs start at 65.** Go's `encoding/gob` constant is `firstUserId = 64`, and the first type Go defines gets ID 64; gobdotnet starts one higher, which Go's decoder accepts, since any unused ID from 64 up is valid. Because Go's in-process type registry accumulates IDs across multiple encode calls, a fresh C# encoder and an in-process Go encoder assign different IDs to the same struct, even though the decoded values are identical. Struct output must be validated by decoding and comparing values structurally, not byte-for-byte. Byte-level comparison is only reliable for scalars, which carry no user type IDs.
 - **Go map iteration is non-deterministic.** Never byte-compare map-containing gob output; compare decoded values structurally.
 - **Field order on the wire must match Go's source declaration order.** Use `[GobField(Order = N)]` when your C# property declaration order differs.
 - **Zero-valued fields are omitted on the wire.** The decoder pre-populates all fields with zero values before the delta loop.
 - **The `partial` modifier is optional but recommended.** Without it, schema field order is inferred from `MetadataToken`, which matches source order on current .NET runtimes but is not ECMA-guaranteed.
-- **Nested struct fields are unwrapped.** A nested struct value is raw delta-encoded bytes — no type def, no byte-count prefix.
+- **Nested struct fields are unwrapped.** A nested struct value is raw delta-encoded bytes: no type def, no byte-count prefix.
 - **Collection wire types use empty `CommonType.Name`.** The `Id` field arrives with delta=2 (skipping the absent `Name`).
 - **Top-level non-struct values use a singleton wrapper.** The payload is `0x00 encoded_value`.
 - **Float bytes are reversed.** Go's float encoding is byte-reversed IEEE 754, then encoded as unsigned int.
@@ -629,7 +629,7 @@ Measured on Apple M3 Max, .NET 10.0.5, BenchmarkDotNet short job. Compared again
 - **Bounded input.** Messages are capped at 1 GiB (Go allows 8 GiB) and nesting at 10,000 levels, fewer on a thread with a small stack: each level takes about 1 KiB, so decode on a `new Thread(work, maxStackSize: 16 * 1024 * 1024)` to reach the limit. (gobts caps nesting at 1,000 and pygob at 10,000, both configurable; pygob is bounded in practice by Python's recursion limit, about 400 to 500 levels.) A decoder fills in at most 1,048,576 struct fields plus 64 per byte of message body, its zero-value budget: Go omits zero fields, so without a limit a tiny stream of wide, empty structs would decode to billions of zero values. All-zero values of a wide struct are what it refuses first: Go's `make([]Wide300, 5156)` of a 300-field struct decodes, and 5,157 elements do not. Set `ZeroValueBudget` to change the rate per byte (`0` for the floor alone, `long.MaxValue` for no limit). See [Limits](docs/04-decoding.md#limits).
 - **Map keys use .NET equality.** Every map decodes to `Dictionary<object, object?>`, so Go keys that are distinct in Go but equal in .NET collapse into one entry, holding the value read last: integers of different Go types with the same value in a `map[any]V` (`int(1)` and `int64(1)` both decode to `1L`), and NaN keys, which Go keeps apart because NaN never equals itself. Struct and array keys decode to `GobObject` and `object?[]`, which compare by reference, so finding one by value means iterating.
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model them.
-- **No `BigInteger`.** Throws `GobEncodeException` at schema derivation — fail-loud.
+- **No `BigInteger`.** Throws `GobEncodeException` at schema derivation: fail loud.
 - **Arrays need a schema to encode.** Go `[3]int` decodes to an `object?[]` of length 3 (a slice decodes to `List<object?>`), but the element type is not kept, and a C# array property derives as a slice. To send a Go array, describe the field as `GobFieldType.ArrayOf(GobFieldType.Int, length: 3)`.
 - **`time.Duration` precision.** `TimeSpan` has 100 ns tick precision; sub-tick nanoseconds are truncated on decode.
 - **`time.Time` values `DateTimeOffset` cannot hold** (years outside 1 to 9999, offsets beyond ±14 hours or not in whole minutes) decode as `GobEncoded`, which re-encodes unchanged.
@@ -662,10 +662,10 @@ cd GobDotNet.Tests && go run ./go_verify struct_simple < testdata/struct_simple.
 
 **Test layers:**
 
-1. **Go → C#** — decode every `.gob` file in `testdata/` against its `.json` sidecar.
-2. **C# → C#** — round-trip property tests (FsCheck, 1000 iterations per shape) plus example-based round-trips.
-3. **C# → Go** — pipe C#-encoded output to `go_verify`; skipped when Go is not on `PATH`.
-4. **Thread safety** — 100-thread concurrent encode/decode stress tests.
+1. **Go → C#:** decode every `.gob` file in `testdata/` against its `.json` sidecar.
+2. **C# → C#:** round-trip property tests (FsCheck, 1000 iterations per shape) plus example-based round-trips.
+3. **C# → Go:** pipe C#-encoded output to `go_verify`; skipped when Go is not on `PATH`.
+4. **Thread safety:** 100-thread concurrent encode/decode stress tests.
 
 **Solution layout:**
 
@@ -680,5 +680,7 @@ GobDotNet.Benchmarks/        BenchmarkDotNet vs. Newtonsoft.Json
 
 ## Related Projects
 
-- [pygob](https://github.com/codepuke/pygob) — Python port, the source of gobdotnet's testdata and mental model.
-- [encoding/gob](https://pkg.go.dev/encoding/gob) — Go's standard library implementation, the authoritative wire format specification.
+- [pygob](https://github.com/codepuke/pygob): Python port, the source of gobdotnet's testdata and mental model.
+- [gobts](https://github.com/codepuke/gobts): TypeScript port.
+- [gobspect](https://github.com/codepuke/gobspect): decodes any gob stream without its types, with the `gq` command line tool; its [wire format reference](https://github.com/codepuke/gobspect/blob/main/docs/03-wire-format.md) describes the bytes in detail.
+- [encoding/gob](https://pkg.go.dev/encoding/gob): Go's standard library implementation, the authoritative wire format specification.

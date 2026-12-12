@@ -5,7 +5,7 @@ title: Wire Format Notes
 # Wire format notes
 
 gobdotnet reproduces Go's `encoding/gob` behaviour, quirks included. Where the Go
-source does something surprising, the library does the same thing — that fidelity is
+source does something surprising, the library does the same thing; that fidelity is
 the whole point. These are the details that most often surprise people.
 
 ## Compatibility
@@ -26,7 +26,7 @@ the whole point. These are the details that most often surprise people.
   with its zero value before running the delta loop.
 - **The first field delta is 1, not 0.** Field indices start at -1, and a delta of 0
   is the struct terminator.
-- **Nested struct fields are unwrapped** — no type definition, no byte-count prefix,
+- **Nested struct fields are unwrapped:** no type definition, no byte-count prefix,
   just raw delta-encoded bytes.
 - **Collection wire types carry an empty `CommonType.Name`,** so the `Id` field arrives
   with delta=2, skipping the absent name.
@@ -43,7 +43,7 @@ the whole point. These are the details that most often surprise people.
   interfaces and slices and maps of interfaces from gobdotnet.
 - **Marshaler type names are unqualified** on the wire (`"Time"`, `"UUID"`) because Go
   derives them from `reflect.Type.Name()`. Interface concrete-type registration is the
-  opposite — it uses the qualified name (`"main.Point"`).
+  opposite: it uses the qualified name (`"main.Point"`).
 
 ## Limitations
 
@@ -77,7 +77,7 @@ the whole point. These are the details that most often surprise people.
   entry. See [Decoding](04-decoding.md#maps).
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model
   them.
-- **No `BigInteger`.** Throws `GobEncodeException` at schema derivation — fail loud,
+- **No `BigInteger`.** Throws `GobEncodeException` at schema derivation: fail loud,
   never silently truncate.
 - **Arrays need a schema to encode.** Go `[3]int` decodes to an `object?[]` of
   length 3 (a slice decodes to `List<object?>`), but the element type is not kept,
@@ -97,7 +97,7 @@ the whole point. These are the details that most often surprise people.
 
 Measured on an Apple M3 Max, .NET 10.0.5, BenchmarkDotNet short job, against
 Newtonsoft.Json for equivalent payloads. The target is *within 2× of
-Newtonsoft.Json* — gobdotnet does not try to compete with MessagePack-CSharp.
+Newtonsoft.Json*; gobdotnet does not try to compete with MessagePack-CSharp.
 
 | Scenario | Gob | JSON | Ratio |
 |---|---|---|---|
@@ -117,5 +117,5 @@ Newtonsoft.Json* — gobdotnet does not try to compete with MessagePack-CSharp.
 
 Scalars and mixed payloads sit inside the target. Small-struct encode is 3–4× slower
 than JSON (dictionary lookup overhead in the benchmark setup). Collections are
-consistently *faster* than JSON — the binary format is more compact and skips text
+consistently *faster* than JSON: the binary format is more compact and skips text
 parsing entirely.

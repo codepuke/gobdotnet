@@ -5,7 +5,7 @@ title: Codecs
 # Codecs
 
 Go types that implement `GobEncoder`, `encoding.BinaryMarshaler`, or
-`encoding.TextMarshaler` do not go on the wire as structs — they go as an opaque byte
+`encoding.TextMarshaler` do not go on the wire as structs; they go as an opaque byte
 blob tagged with the type's **unqualified** name (`"Time"`, `"UUID"`). A codec is what
 turns that blob into a C# value.
 
@@ -48,7 +48,7 @@ Go sent, with or without codecs.
 - `DateTimeOffset` has 100 ns tick precision, so sub-tick nanoseconds from Go are
   truncated on decode.
 - Go's IANA zone name (`"America/New_York"`) cannot be represented in a
-  `DateTimeOffset` — only the numeric offset survives a round-trip.
+  `DateTimeOffset`; only the numeric offset survives a round-trip.
 - An offset of exactly -1 minute cannot be encoded: it is Go's marker for UTC, and
   Go's own `MarshalBinary` refuses it.
 
@@ -109,7 +109,7 @@ Implement `IGobCodec<T>` and register it under the Go type's unqualified wire na
 
 :::examples custom-marshaler
 
-`MarshalerType` returns `"gob"`, `"binary"`, or `"text"` — matching which Go marshaler
+`MarshalerType` returns `"gob"`, `"binary"`, or `"text"`, matching which Go marshaler
 interface the type implements. A codec is used only for values of that kind: a value
 of the same name but another kind decodes as `GobEncoded`.
 

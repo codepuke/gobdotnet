@@ -42,7 +42,7 @@ still work, their schemas derived by reflection; with it, schemas are built at c
 time from declaration order, and mistakes such as a mixed `[GobField(Order)]` are
 build errors. See [Source generator](06-source-generator.md).
 
-The library itself takes **no external runtime dependencies** — BCL only.
+The library itself takes **no external runtime dependencies**: the BCL only.
 
 ## Requirements
 

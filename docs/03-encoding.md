@@ -25,7 +25,7 @@ never closes what you hand it.
 
 ## Scalars
 
-A top-level value that is not a struct is singleton-wrapped on the wire — the payload
+A top-level value that is not a struct is singleton-wrapped on the wire: the payload
 is `0x00` followed by the encoded value.
 
 :::examples encode-scalars
@@ -172,7 +172,7 @@ derivation. That is deliberate: fail loud rather than silently truncate.
 
 ## Thread safety
 
-`GobEncoder` serializes concurrent calls through an internal lock — `Encode`,
+`GobEncoder` serializes concurrent calls through an internal lock: `Encode`,
 `Register`, and `RegisterCodec` all share it per instance.
 
 ```csharp
