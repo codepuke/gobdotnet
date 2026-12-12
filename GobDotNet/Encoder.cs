@@ -10,8 +10,9 @@ internal record CollectionKey(string Kind, int Elem, int Key = 0, int Len = 0);
 public sealed class GobEncoder
 {
     private readonly GobWriter _writer;
-    private readonly Dictionary<string, int> _schemaRegistry = new();
-    private readonly HashSet<string> _structsInProgress = new(); // struct definitions being built
+    // Struct type IDs by SchemaKey, and the struct definitions being built.
+    private readonly Dictionary<object, int> _schemaRegistry = new();
+    private readonly HashSet<object> _structsInProgress = new();
     private readonly Dictionary<CollectionKey, int> _collectionRegistry = new();
     private readonly Dictionary<(string Name, string Kind), int> _marshalerRegistry = new();
     // The Go name a struct goes into an interface under, by its schema's name.
@@ -477,29 +478,39 @@ public sealed class GobEncoder
         throw new GobEncodeException($"Cannot determine type ID for {ft.GetType().Name}.");
     }
 
+    /// <summary>
+    /// What identifies a struct type in this stream: its schema's name, or, for a schema
+    /// with no name, the schema object itself. Go sends a struct type it first reaches
+    /// as a map key or value, or as an array element, with an empty name, so one decoded
+    /// stream can hold several unnamed schemas, and each needs a type ID of its own.
+    /// (Strings compare by value; a <see cref="GobSchema"/> by reference.)
+    /// </summary>
+    private static object SchemaKey(GobSchema schema) => schema.Name.Length == 0 ? schema : schema.Name;
+
     private int EnsureStructTypeDef(GobSchema schema)
     {
-        if (_schemaRegistry.TryGetValue(schema.Name, out int existing)) return existing;
+        object key = SchemaKey(schema);
+        if (_schemaRegistry.TryGetValue(key, out int existing)) return existing;
 
-        if (!_structsInProgress.Add(schema.Name))
+        if (!_structsInProgress.Add(key))
         {
             // A field leads back to this struct, as in Go's type Node struct { Next *Node }
             // (a decoded GobObject's schema refers to itself). Allocate its ID now so the
             // field can name it; the definition follows once every field type is known,
             // still ahead of any value. Non-recursive types keep children-first IDs.
             int reserved = _nextId++;
-            _schemaRegistry[schema.Name] = reserved;
+            _schemaRegistry[key] = reserved;
             return reserved;
         }
 
         // Allocate field type IDs first (dependency ordering).
         var fieldIds = schema.Fields.Select(f => GetOrAllocateTypeId(f.Type)).ToList();
-        _structsInProgress.Remove(schema.Name);
+        _structsInProgress.Remove(key);
 
-        if (!_schemaRegistry.TryGetValue(schema.Name, out int typeId))
+        if (!_schemaRegistry.TryGetValue(key, out int typeId))
         {
             typeId = _nextId++;
-            _schemaRegistry[schema.Name] = typeId;
+            _schemaRegistry[key] = typeId;
         }
 
         var wireFields = schema.Fields.Select((f, i) => new FieldWireType(f.Name, fieldIds[i])).ToList();

@@ -1,0 +1,18 @@
+{
+  "type": "struct",
+  "value": {
+    "MA": {
+      "x": {
+        "K": 1,
+        "gob_type": "A2"
+      }
+    },
+    "MB": {
+      "y": {
+        "L": "z",
+        "gob_type": "B2"
+      }
+    },
+    "gob_type": "TwoMaps"
+  }
+}

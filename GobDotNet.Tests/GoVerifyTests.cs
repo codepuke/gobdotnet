@@ -640,6 +640,29 @@ public class GoVerifyTests
         AssertSameJson(Normalize(MarshalerTests.Sidecar("unnamed_marshalers")), Normalize(result));
     }
 
+    // ── Struct types Go sends unnamed ────────────────────────────────────────
+
+    [SkippableFact]
+    public void GoVerify_UnnamedStructTypes_DecodedAndReencoded()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // Go's TwoMaps{MA map[string]A2; MB map[string]B2} sends A2 and B2 with an
+        // empty name; re-encoded, each keeps a type ID of its own.
+        var value = Gob.Decode<GobObject>(Fixture("unnamed_struct_types"));
+
+        var result = RunGoVerify("unnamed_struct_types", Gob.Encode<object>(value));
+
+        AssertSameJson(Normalize(SidecarValue("unnamed_struct_types")), Normalize(result));
+    }
+
+    private static byte[] Fixture(string name) =>
+        File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", name + ".gob"));
+
+    private static JsonElement SidecarValue(string name) =>
+        JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "testdata", name + ".json")))
+            .RootElement.GetProperty("value");
+
     // ── Marshaler values decoded from Go and re-encoded ─────────────────────
 
     private static void AssertSameJson(JsonElement expected, JsonElement actual) =>

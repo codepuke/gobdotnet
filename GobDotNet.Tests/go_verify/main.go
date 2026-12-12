@@ -136,6 +136,18 @@ type Stamps struct {
 	ID     *uuid.UUID
 }
 
+// A2 and B2 are struct types Go sends unnamed (must match generate_testdata.go).
+type A2 struct{ K int }
+
+// B2 is A2's unnamed sibling.
+type B2 struct{ L string }
+
+// TwoMaps holds two maps whose value types are unnamed structs on the wire.
+type TwoMaps struct {
+	MA map[string]A2
+	MB map[string]B2
+}
+
 // eventJSON reports an Event as generate_testdata.go's sidecars do.
 func eventJSON(e Event) map[string]any {
 	_, offset := e.At.Zone()
@@ -501,6 +513,14 @@ func run(testName string, data []byte) {
 			"At":     v.At.Format(time.RFC3339Nano),
 			"ID":     v.ID.String(),
 		})
+
+	case "unnamed_struct_types":
+		v, err := decode[TwoMaps](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(tagged(reflect.ValueOf(v)))
 
 	case "wrapper":
 		v, err := decode[Wrapper](data)

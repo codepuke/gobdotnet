@@ -153,6 +153,21 @@ type Wide300 struct {
 	F280, F281, F282, F283, F284, F285, F286, F287, F288, F289, F290, F291, F292, F293, F294, F295, F296, F297, F298, F299 int
 }
 
+// --- Types for the fixtures each written by a fresh process (see genFresh) ---
+
+// A2 and B2 are two struct types Go first reaches as map values, so it sends
+// both with an empty name.
+type A2 struct{ K int }
+
+// B2 is A2's unnamed sibling.
+type B2 struct{ L string }
+
+// TwoMaps holds two maps whose value types are unnamed structs on the wire.
+type TwoMaps struct {
+	MA map[string]A2
+	MB map[string]B2
+}
+
 // eventJSON is an Event's sidecar: the time as Go formats it, with its offset in
 // seconds east of UTC, and the UUID as a string.
 func eventJSON(e Event) M {
@@ -170,6 +185,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "pointer-registered" {
 		gob.Register(&Point{})
 		must(gob.NewEncoder(os.Stdout).Encode([]any{&Point{X: 3, Y: 4}}))
+		return
+	}
+	// "fresh name" writes the fixture name to stdout; see genFresh.
+	if len(os.Args) == 3 && os.Args[1] == "fresh" {
+		encodeFresh(os.Args[2], gob.NewEncoder(os.Stdout))
 		return
 	}
 	// "wide300 n" writes make([]Wide300, n) to stdout; see genWide300.
@@ -702,6 +722,19 @@ func main() {
 	genWide300(dir, "zero_value_budget_fits", 5156)
 	genWide300(dir, "zero_value_budget_exceeds", 5157)
 
+	// --- Fixtures each written by a fresh process (see genFresh) ---
+
+	// Two struct types sent with an empty name, which an encoder must still
+	// tell apart.
+	genFresh(dir, "unnamed_struct_types", nil, M{
+		"type": "struct",
+		"value": M{
+			"gob_type": "TwoMaps",
+			"MA":       M{"x": M{"gob_type": "A2", "K": 1}},
+			"MB":       M{"y": M{"gob_type": "B2", "L": "z"}},
+		},
+	})
+
 	fmt.Println("Done generating test data.")
 }
 
@@ -729,6 +762,35 @@ func genWide300(dir, name string, n int) {
 		log.Fatalf("encode %s: %v", name, err)
 	}
 	writeFixture(dir, name, data, M{"type": "slice", "elem_gob_type": "Wide300", "count": n})
+}
+
+// genFresh writes a fixture that a fresh run of this program encodes (the
+// "fresh" subcommand, encodeFresh), so its type IDs start at 64 and its wire
+// names and registrations do not depend on any fixture before it. When ordered
+// is not nil, the encoding is repeated until ordered accepts it, as genOrdered
+// does for a map with several entries.
+func genFresh(dir, name string, ordered func([]byte) bool, sidecar interface{}) {
+	for attempt := 0; attempt < 1000; attempt++ {
+		data, err := exec.Command(os.Args[0], "fresh", name).Output()
+		if err != nil {
+			log.Fatalf("encode %s: %v", name, err)
+		}
+		if ordered == nil || ordered(data) {
+			writeFixture(dir, name, data, sidecar)
+			return
+		}
+	}
+	log.Fatalf("%s: no encoding in the wanted entry order in 1000 attempts", name)
+}
+
+// encodeFresh encodes the genFresh fixture name with e.
+func encodeFresh(name string, e *gob.Encoder) {
+	switch name {
+	case "unnamed_struct_types":
+		must(e.Encode(TwoMaps{MA: map[string]A2{"x": {K: 1}}, MB: map[string]B2{"y": {L: "z"}}}))
+	default:
+		log.Fatalf("fresh: unknown fixture %q", name)
+	}
 }
 
 // gen encodes a single gob value and writes both the .gob and .json sidecar.

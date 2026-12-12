@@ -1000,7 +1000,7 @@ decoder stays recursive; an iterative rewrite is not planned.
 
 **Type registries:**
 
-- `Dictionary<string, int> _schemaRegistry` — schema name → type ID (dedup).
+- `Dictionary<object, int> _schemaRegistry` — schema name → type ID (dedup); a schema with an empty name is keyed by reference instead, since Go sends a struct type it first reaches as a map key or value, or as an array element, unnamed, and one stream can hold several.
 - `Dictionary<CollectionKey, int> _collectionRegistry` — collection signature → type ID, where `CollectionKey` is a record capturing kind + element/key/value type IDs.
 - `Dictionary<string, (string goName, GobSchema schema)> _interfaceRegistry`.
 - `int _nextId = BootstrapTypeIds.FirstUserId`.
@@ -1274,7 +1274,7 @@ Go's `firstUserId` constant is 64, and the first type a fresh Go process defines
 
 ### 8. Type Definition Idempotency
 
-The same schema used in multiple struct fields must emit **one** type definition message, not two. Track schema names and collection signatures in registries. Duplicates cause Go's decoder to return "type already defined".
+The same schema used in multiple struct fields must emit **one** type definition message, not two. Track schema names and collection signatures in registries. Duplicates cause Go's decoder to return "type already defined". Unnamed struct schemas are the exception to keying by name: each schema object with an empty name is a type of its own (Go's `TwoMaps{MA map[string]A2; MB map[string]B2}` decodes to two), and giving them one ID makes Go reject the stream ("field numbers out of bounds").
 
 ### 9. Collection Type Registry Uses Structural Signature
 
