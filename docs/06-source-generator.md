@@ -31,9 +31,10 @@ property that closes the cycle refers to the schema being built. The building
 happens under one lock shared by every generated class, so other threads never see a
 schema half filled, and mutually recursive classes cannot deadlock each other.
 
-Types annotated with `[GobStruct]` are also auto-registered as interface concrete
-types, so encoding a struct with an `interface{}` field needs no manual
-`Register()` call for them.
+A `[GobStruct]` class is not registered as an interface concrete type: in an
+interface slot it goes out under its schema's name unless the encoder has a
+`Register("main.Point", schema)` for it. See
+[Encoding](03-encoding.md#interface-fields).
 
 ## Enabling it
 

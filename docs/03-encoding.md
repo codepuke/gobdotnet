@@ -16,7 +16,7 @@ enc.Encode(new Point { X = 1, Y = 2 });   // [GobStruct] POCO
 enc.Encode(dict, schema);                 // explicit schema
 enc.Encode(gobObject);                    // re-encode a decoded GobObject
 
-enc.Register("main.Point", schema);       // concrete type for an interface{} field
+enc.Register("main.Point", schema);       // the Go name a Point goes into an interface under
 enc.RegisterCodec("MyType", myCodec);     // custom marshaler codec
 ```
 
@@ -63,8 +63,10 @@ out once, ahead of the first value; later messages reference it by id.
 
 ## Interface fields
 
-Before encoding a struct with an `interface{}` field, register the concrete type's
-**qualified** Go name and schema:
+Go's decoder finds an interface value's concrete type by the name it was registered
+under in Go, and `gob.Register(Point{})` in package `main` registers `"main.Point"`.
+A struct's schema only has the bare name (`"Point"`), so tell the encoder which name
+to send with `Register(goName, schema)`:
 
 ```csharp
 var pointSchema = new GobSchema("Point", ("X", GobFieldType.Int), ("Y", GobFieldType.Int));
@@ -73,9 +75,9 @@ var containerSchema = new GobSchema("Container",
     ("Value", GobFieldType.Interface));
 
 var enc = new GobEncoder(stream);
-enc.Register("main.Point", pointSchema);   // qualified Go name
+enc.Register("main.Point", pointSchema);   // the name gob.Register(Point{}) gives
 
-var point = new GobObject("main.Point", pointSchema,
+var point = new GobObject("Point", pointSchema,
 [
     new KeyValuePair<string, object?>("X", 7L),
     new KeyValuePair<string, object?>("Y", 13L)
@@ -84,8 +86,23 @@ enc.Encode(new Dictionary<string, object?> { ["Name"] = "hello", ["Value"] = poi
     containerSchema);
 ```
 
-Types annotated with `[GobStruct]` are auto-registered by the source generator — no
-manual `Register()` call is needed for those.
+The registration is keyed by the schema's name, so it covers every struct of that
+name in an interface slot: a `GobObject`, or a `[GobStruct("Point")]` class, whose
+schema comes from the source generator or reflection. For each struct the encoder
+sends, in order:
+
+1. the `GoName` a decoded `GobObject` carries (see
+   [Decoding](04-decoding.md#interface-values)), so a value read from Go goes back
+   under the name it came with, `"*main.Point"` for `gob.Register(&Point{})`
+   included;
+2. the name given to `Register` for the schema's name;
+3. the schema's own name, `"Point"`.
+
+Nothing is registered automatically, `[GobStruct]` classes included. Unregistered,
+a struct goes out under its bare name, and a Go reader that registered `Point{}`
+refuses it with "name not registered for interface: \"Point\"". Either register
+`"main.Point"` on the encoder, or have Go register the bare name with
+`gob.RegisterName("Point", Point{})`.
 
 > Interface concrete-type registration uses the **qualified** Go name (`"main.Point"`).
 > This is distinct from marshaler type names, which are unqualified on the wire
@@ -139,9 +156,9 @@ them itself; the Go reader must `gob.Register` anything else, or decoding fails 
 | `[]any` | `"[]interface {}"` | `SliceOf(Interface)` | no: `gob.Register([]any{})` |
 | `Point` in package `main` | `"main.Point"` | `StructOf(pointSchema)` | no: `gob.Register(Point{})` |
 
-A decoded interface value does not keep its Go name, so to re-encode a decoded struct
-whose interface field holds a number, string, slice or map, wrap that value in a
-`GobInterface`.
+A decoded struct keeps the name it came in under, but a decoded number, string,
+slice or map does not, so to re-encode a decoded struct whose interface field holds
+one of those, wrap that value in a `GobInterface`.
 
 ## Errors
 

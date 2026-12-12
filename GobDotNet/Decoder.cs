@@ -271,10 +271,11 @@ public sealed class GobDecoder
 
     /// <summary>
     /// Decodes a value of the given type from the buffer: a top-level value, or the
-    /// concrete value of an interface. A struct's fields start at once; every other
-    /// type is wrapped as a singleton, a zero delta and then the value.
+    /// concrete value of an interface, whose registered Go name is
+    /// <paramref name="goName"/>. A struct's fields start at once; every other type is
+    /// wrapped as a singleton, a zero delta and then the value.
     /// </summary>
-    private object? DecodeValue(int typeId)
+    private object? DecodeValue(int typeId, string? goName = null)
     {
         WireType? wt = null;
         bool known = typeId is >= 1 and <= BootstrapTypeIds.Interface
@@ -283,7 +284,7 @@ public sealed class GobDecoder
             throw new GobDecodeException($"Unknown type ID {typeId}.");
 
         if (wt?.StructT is { } st)
-            return DecodeStruct(typeId, st);
+            return DecodeStruct(typeId, st, goName);
 
         ulong delta = _buf.ReadUInt();
         if (delta != 0)
@@ -348,7 +349,7 @@ public sealed class GobDecoder
                 "new Thread(work, maxStackSize: 16 * 1024 * 1024).");
     }
 
-    private object DecodeStruct(int typeId, StructWireType wt)
+    private object DecodeStruct(int typeId, StructWireType wt, string? goName = null)
     {
         SpendFieldBudget(wt);
         var schema = SchemaFor(typeId, wt);
@@ -366,7 +367,7 @@ public sealed class GobDecoder
                 fields.Select((v, i) => new KeyValuePair<string, object?>(template.Index.Names[i], v)),
                 _codecs.Values);
 
-        return new GobObject(typeName, schema, template.Index, fields);
+        return new GobObject(typeName, schema, template.Index, fields) { GoName = goName };
     }
 
     private void SpendFieldBudget(StructWireType wt)
@@ -389,6 +390,8 @@ public sealed class GobDecoder
     /// interface whose type is new, the inline definitions split the value into several
     /// delimited chunks and the count covers only the first. So, as encoding/gob does,
     /// the value is decoded in place on the shared buffer, and the count is ignored.
+    /// A struct keeps the name, the one Go registered (<c>main.Point</c>), as
+    /// <see cref="GobObject.GoName"/>, so it re-encodes into an interface under it.
     /// </summary>
     private object? DecodeInterface()
     {
@@ -397,13 +400,12 @@ public sealed class GobDecoder
         if (nameLength > MaxInterfaceNameLength)
             throw new GobDecodeException(
                 $"Interface type name length {nameLength} exceeds the {MaxInterfaceNameLength}-byte limit.");
-        // The concrete value's wire type says everything the decoder needs; the
-        // registered name is not used.
-        _buf.Skip(nameLength, "Interface type name");
+        // Checked against the limit above before the string is read.
+        string goName = _buf.ReadString(nameLength, "Interface type name");
 
         int concreteId = DecodeTypeSequence(isInterface: true);
         _buf.ReadUInt();
-        return DecodeValue(concreteId);
+        return DecodeValue(concreteId, goName);
     }
 
     private List<object?> DecodeSlice(SliceWireType wt)

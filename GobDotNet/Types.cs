@@ -16,7 +16,17 @@ public sealed class GobObject : IReadOnlyDictionary<string, object?>
     private readonly FieldIndex _index;
     private readonly object?[] _values;
 
+    /// <summary>The struct type's name in its wire definition: Go's bare type name, such as <c>Point</c>.</summary>
     public string GobType { get; }
+
+    /// <summary>
+    /// The name the struct's type was registered under in Go (<c>gob.Register</c>),
+    /// such as <c>main.Point</c>, when it was decoded from an interface value, and
+    /// otherwise <see langword="null"/>. The encoder writes the struct into an
+    /// interface under this name, so a decoded value goes back the way it came.
+    /// </summary>
+    public string? GoName { get; init; }
+
     public GobSchema Schema { get; }
 
     public GobObject(string gobType, GobSchema schema, IEnumerable<KeyValuePair<string, object?>> fields)

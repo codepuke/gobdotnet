@@ -125,6 +125,17 @@ type Timeline struct {
 	Events []Event
 }
 
+// Stamps holds marshaler values Go sends without a type name (must match
+// generate_testdata.go).
+type Stamps struct {
+	Ptr    *time.Time
+	ByName map[string]time.Time
+	ByTime map[time.Time]string
+	Pair   [2]time.Time
+	At     time.Time
+	ID     *uuid.UUID
+}
+
 // eventJSON reports an Event as generate_testdata.go's sidecars do.
 func eventJSON(e Event) map[string]any {
 	_, offset := e.At.Zone()
@@ -458,6 +469,39 @@ func run(testName string, data []byte) {
 		}
 		writeOK(out)
 
+	// A top-level []any of structs, reported with each element's Go type, which
+	// shows the name the interface value was sent under.
+	case "interface_point_slice", "interface_pointer_name":
+		v, err := decode[[]any](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		out := make([]any, len(v))
+		for i, e := range v {
+			out[i] = map[string]any{"type": fmt.Sprintf("%T", e), "value": tagged(reflect.ValueOf(e))}
+		}
+		writeOK(out)
+
+	case "unnamed_marshalers":
+		v, err := decode[Stamps](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		byTime := make(map[string]string, len(v.ByTime))
+		for k, s := range v.ByTime {
+			byTime[k.Format(time.RFC3339Nano)] = s
+		}
+		writeOK(map[string]any{
+			"Ptr":    v.Ptr.Format(time.RFC3339Nano),
+			"ByName": map[string]string{"start": v.ByName["start"].Format(time.RFC3339Nano)},
+			"ByTime": byTime,
+			"Pair":   []string{v.Pair[0].Format(time.RFC3339Nano), v.Pair[1].Format(time.RFC3339Nano)},
+			"At":     v.At.Format(time.RFC3339Nano),
+			"ID":     v.ID.String(),
+		})
+
 	case "wrapper":
 		v, err := decode[Wrapper](data)
 		if err != nil {
@@ -572,8 +616,14 @@ func tagged(v reflect.Value) any {
 }
 
 func main() {
-	// Register concrete types that may appear inside interface{} fields.
-	gob.Register(Point{})
+	// Register concrete types that may appear inside interface{} fields. Go
+	// allows one name per type, so the case that checks the name
+	// gob.Register(&Point{}) gives, "*main.Point", registers that instead.
+	if len(os.Args) > 1 && os.Args[1] == "interface_pointer_name" {
+		gob.Register(&Point{})
+	} else {
+		gob.Register(Point{})
+	}
 	gob.Register(Leaf{})
 	gob.Register(Inner{})
 	gob.Register(Mid{})

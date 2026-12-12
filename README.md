@@ -147,7 +147,7 @@ enc.Encode(dict, schema);                                // explicit schema
 enc.Encode(gobObject);                                   // re-encode a decoded GobObject
 
 // Post-construction registration
-enc.Register("main.Point", schema);                      // for interface field concrete types
+enc.Register("main.Point", schema);                      // the Go name a Point goes into an interface under
 enc.RegisterCodec("MyType", myCodec);                    // custom marshaler codec
 ```
 
@@ -384,20 +384,21 @@ Go's `interface{}` fields are fully supported on both sides of the wire.
 
 ### Decoding (Go → C#)
 
-No registration is required. The gob stream is self-describing: the concrete type definition is embedded inline, and the decoder reconstructs the value automatically, however deeply interfaces nest and whether they hold structs, scalars, slices or maps. Interface fields decode as `GobObject` with `GobType` set to the unqualified Go type name (e.g. `"Point"`); the qualified registration name (`"main.Point"`) travels on the wire, but the embedded type definition names the decoded object:
+No registration is required. The gob stream is self-describing: the concrete type definition is embedded inline, and the decoder reconstructs the value automatically, however deeply interfaces nest and whether they hold structs, scalars, slices or maps. A struct in an interface decodes as a `GobObject` whose `GobType` is the bare Go type name from its definition (`"Point"`) and whose `GoName` is the name Go registered it under (`"main.Point"`), which the encoder uses to send it back the same way:
 
 ```csharp
 var container = Gob.Decode<GobObject>(bytes);
 var inner = (GobObject)container["Value"]!;
 Console.WriteLine(inner.GobType);   // "Point"
-Console.WriteLine(inner["X"]);      // 7L
+Console.WriteLine(inner.GoName);    // "main.Point"
+Console.WriteLine(inner["X"]);      // 7
 ```
 
 A nil interface used as a map key, as in Go's `map[any]int{nil: 1}`, decodes to the key `GobNil.Value`, since a `Dictionary` cannot hold `null`. It prints as `nil`, and the encoder writes it back as a nil interface.
 
 ### Encoding (C# → Go)
 
-Before encoding a struct that contains an `interface{}` field, register the concrete type's qualified Go name and its schema:
+Go's decoder finds an interface value's concrete type by the name Go registered it under: `gob.Register(Point{})` in package `main` registers `"main.Point"`. Tell the encoder that name with `Register(goName, schema)`:
 
 ```csharp
 var pointSchema = new GobSchema("Point", ("X", GobFieldType.Int), ("Y", GobFieldType.Int));
@@ -406,9 +407,9 @@ var containerSchema = new GobSchema("Container",
     ("Value", GobFieldType.Interface));
 
 var enc = new GobEncoder(stream);
-enc.Register("main.Point", pointSchema);   // qualified Go name
+enc.Register("main.Point", pointSchema);   // the name gob.Register(Point{}) gives
 
-var point = new GobObject("main.Point", pointSchema,
+var point = new GobObject("Point", pointSchema,
 [
     new KeyValuePair<string, object?>("X", 7L),
     new KeyValuePair<string, object?>("Y", 13L)
@@ -417,7 +418,7 @@ enc.Encode(new Dictionary<string, object?> { ["Name"] = "hello", ["Value"] = poi
     containerSchema);
 ```
 
-Types annotated with `[GobStruct]` are auto-registered by the source generator — no manual `Register()` call is needed for those types.
+The registration is keyed by the schema's name, so it covers a `GobObject` and a `[GobStruct("Point")]` class alike. Nothing is registered automatically. For a struct in an interface slot the encoder sends the `GoName` a decoded `GobObject` carries, else the registered name, else the bare schema name (`"Point"`), which a Go reader accepts only after `gob.RegisterName("Point", Point{})`.
 
 ### Values of other types: `GobInterface`
 

@@ -573,6 +573,73 @@ public class GoVerifyTests
         AssertSameJson(Normalize(JsonDocument.Parse(expected).RootElement), Normalize(result));
     }
 
+    // ── Interface names: decoded from Go, re-encoded ─────────────────────────
+
+    [SkippableTheory]
+    [InlineData("interface_point_slice")]
+    [InlineData("interface_pointer_name")]
+    public void GoVerify_StructsFromInterfaces_ReencodeUnderTheirGoNames(string fixture)
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // Go's []any{Point{...}}, sent as "main.Point" (gob.Register(Point{})) or as
+        // "*main.Point" (gob.Register(&Point{})), decoded and encoded again: each
+        // GobObject goes back under the name it came with.
+        var points = Gob.Decode<List<object?>>(File.ReadAllBytes(
+            Path.Combine(AppContext.BaseDirectory, "testdata", fixture + ".gob")));
+
+        var result = RunGoVerify(fixture, Gob.Encode(points));
+
+        var sidecar = JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(AppContext.BaseDirectory, "testdata", fixture + ".json"))).RootElement;
+        var names = sidecar.GetProperty("go_names").EnumerateArray().Select(n => n.GetString()).ToList();
+        Assert.Equal(names, result.EnumerateArray().Select(e => e.GetProperty("type").GetString()).ToList());
+        Assert.Equal(sidecar.GetProperty("value").GetArrayLength(), result.GetArrayLength());
+        for (int i = 0; i < names.Count; i++)
+            AssertSameJson(Normalize(sidecar.GetProperty("value")[i]), Normalize(result[i].GetProperty("value")));
+    }
+
+    [SkippableFact]
+    public void GoVerify_GobStructInAnInterface_UnderTheRegisteredName()
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // A [GobStruct("Point")] class goes into an interface under the name given to
+        // Register; without it, Go has no "Point" registered and refuses the stream.
+        var stream = new MemoryStream();
+        var enc = new GobEncoder(stream);
+        enc.Register("main.Point", GobSchema.For<RegisteredPoint>());
+        enc.Encode(new List<object?> { new RegisteredPoint { X = 7, Y = 8 } });
+
+        var result = RunGoVerify("interface_point_slice", stream.ToArray());
+
+        var only = Assert.Single(result.EnumerateArray());
+        Assert.Equal("main.Point", only.GetProperty("type").GetString());
+        Assert.Equal(7, only.GetProperty("value").GetProperty("X").GetInt64());
+
+        var unregistered = Assert.Throws<Exception>(() =>
+            RunGoVerify("interface_point_slice", Gob.Encode(new List<object?> { new RegisteredPoint { X = 7 } })));
+        Assert.Contains("name not registered for interface: \"Point\"", unregistered.Message);
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GoVerify_UnnamedMarshalers_DecodedAndReencoded(bool codecs)
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // Marshaler values Go sent without a type name stay GobEncoded, with or
+        // without codecs, and go back as they came.
+        var codecSet = codecs ? DefaultCodecs.All : null;
+        var value = Gob.Decode<GobObject>(File.ReadAllBytes(
+            Path.Combine(AppContext.BaseDirectory, "testdata", "unnamed_marshalers.gob")), codecSet);
+
+        var result = RunGoVerify("unnamed_marshalers", Gob.Encode<object>(value, codecSet));
+
+        AssertSameJson(Normalize(MarshalerTests.Sidecar("unnamed_marshalers")), Normalize(result));
+    }
+
     // ── Marshaler values decoded from Go and re-encoded ─────────────────────
 
     private static void AssertSameJson(JsonElement expected, JsonElement actual) =>
@@ -637,4 +704,12 @@ public class GoVerifyTests
             vals.Add(n.GetProperty("Val").GetInt64());
         Assert.Equal(new long[] { 1, 2, 3 }, vals);
     }
+}
+
+/// <summary>Go's <c>Point</c>, with a source-generated schema.</summary>
+[GobStruct("Point")]
+public partial class RegisteredPoint
+{
+    public long X { get; set; }
+    public long Y { get; set; }
 }

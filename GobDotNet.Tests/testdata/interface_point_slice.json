@@ -1,0 +1,20 @@
+{
+  "elem_type": "interface",
+  "go_names": [
+    "main.Point",
+    "main.Point"
+  ],
+  "type": "slice",
+  "value": [
+    {
+      "X": 3,
+      "Y": 4,
+      "gob_type": "Point"
+    },
+    {
+      "X": 5,
+      "Y": 6,
+      "gob_type": "Point"
+    }
+  ]
+}

@@ -78,10 +78,14 @@ end.
 
 No registration is required on the decode side. The stream is self-describing: the
 concrete type definition is embedded inline and the decoder reconstructs the value
-automatically. Interface fields decode as `GobObject` with `GobType` set to the
-unqualified Go type name (`"Point"`); the qualified registration name
-(`"main.Point"`) travels on the wire but only the embedded type definition names
-the decoded object.
+automatically. A struct in an interface decodes as a `GobObject` with `GobType` set
+to the bare Go type name from its type definition (`"Point"`) and `GoName` set to the
+name Go registered it under, as it travels on the wire: `"main.Point"` for
+`gob.Register(Point{})`, `"*main.Point"` for `gob.Register(&Point{})`. The encoder
+sends a `GobObject` into an interface under its `GoName`, so a decoded value
+re-encodes to what Go sent (see [Encoding](03-encoding.md#interface-fields)). A
+struct that did not come out of an interface has a `GoName` of `null`. Like any
+string, the name follows `StringErrors`, and Go's 1,024-byte limit on it applies.
 
 Interfaces nest to any depth: an interface holding a struct holding another
 interface, or a slice or map of interfaces, decodes like any other value, as do

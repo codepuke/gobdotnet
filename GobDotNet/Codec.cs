@@ -338,9 +338,21 @@ internal sealed class GobBuffer
 
     public bool ReadBool() => ReadUInt() != 0;
 
-    public string ReadString()
+    public string ReadString() => ReadString(ReadLength("string"));
+
+    /// <summary>
+    /// Reads a string of <paramref name="length"/> bytes whose length prefix the caller
+    /// has read and checked, such as an interface value's type name.
+    /// </summary>
+    public string ReadString(ulong length, string what)
     {
-        int len = ReadLength("string");
+        if (length > (ulong)Remaining)
+            throw new GobDecodeException($"{what} of {length} bytes overruns the {Remaining} bytes left in the message.");
+        return ReadString((int)length);
+    }
+
+    private string ReadString(int len)
+    {
         if (len == 0) return string.Empty;
         var bytes = _data.AsSpan(_pos, len);
         if (StringErrors == GobStringErrors.Strict && !System.Text.Unicode.Utf8.IsValid(bytes))

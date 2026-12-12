@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -140,6 +141,15 @@ func eventJSON(e Event) M {
 type M = map[string]interface{}
 
 func main() {
+	// gob allows one registered name per type in a process, and this one registers
+	// Point{} below, so the fixture that needs gob.Register(&Point{}) is encoded by
+	// a second run of this program (see interface_pointer_name).
+	if len(os.Args) > 1 && os.Args[1] == "pointer-registered" {
+		gob.Register(&Point{})
+		must(gob.NewEncoder(os.Stdout).Encode([]any{&Point{X: 3, Y: 4}}))
+		return
+	}
+
 	// Register concrete types that may appear inside interface{} fields.
 	gob.Register(Point{})
 
@@ -629,6 +639,32 @@ func main() {
 	gen(dir, "time_pointer_toplevel",
 		func(e *gob.Encoder) { must(e.Encode(&stampTime)) },
 		M{"type": "gob_encoded", "gob_type": "", "time": stampTime.Format(time.RFC3339Nano)})
+
+	// --- Interface names, kept verbatim ---
+	// A struct decoded from an interface keeps the name Go registered it under,
+	// so it re-encodes into an interface under the same name.
+	gen(dir, "interface_point_slice",
+		func(e *gob.Encoder) { must(e.Encode([]any{Point{X: 3, Y: 4}, Point{X: 5, Y: 6}})) },
+		M{
+			"type":      "slice",
+			"elem_type": "interface",
+			"go_names":  []string{"main.Point", "main.Point"},
+			"value":     []M{{"gob_type": "Point", "X": 3, "Y": 4}, {"gob_type": "Point", "X": 5, "Y": 6}},
+		})
+
+	// gob.Register(&Point{}) registers the name "*main.Point", which Go sends for
+	// a Point or a *Point in an interface.
+	pointerRegistered, err := exec.Command(os.Args[0], "pointer-registered").Output()
+	if err != nil {
+		log.Fatalf("encode interface_pointer_name: %v", err)
+	}
+	writeFixture(dir, "interface_pointer_name", pointerRegistered,
+		M{
+			"type":      "slice",
+			"elem_type": "interface",
+			"go_names":  []string{"*main.Point"},
+			"value":     []M{{"gob_type": "Point", "X": 3, "Y": 4}},
+		})
 
 	fmt.Println("Done generating test data.")
 }

@@ -14,7 +14,8 @@ public sealed class GobEncoder
     private readonly HashSet<string> _structsInProgress = new(); // struct definitions being built
     private readonly Dictionary<CollectionKey, int> _collectionRegistry = new();
     private readonly Dictionary<(string Name, string Kind), int> _marshalerRegistry = new();
-    private readonly Dictionary<string, (string GoName, GobSchema Schema)> _interfaceRegistry = new();
+    // The Go name a struct goes into an interface under, by its schema's name.
+    private readonly Dictionary<string, string> _interfaceNames = new();
     private readonly Dictionary<string, IGobCodec> _codecs;
     private int _nextId = BootstrapTypeIds.FirstUserId;
     private readonly object _lock = new();
@@ -82,11 +83,24 @@ public sealed class GobEncoder
                 "thread created with a larger stack, such as new Thread(work, maxStackSize: 16 * 1024 * 1024).");
     }
 
+    /// <summary>
+    /// Names the Go type a struct goes into an interface under. Go's decoder finds an
+    /// interface's concrete type by the name it was registered under in Go, which for
+    /// <c>gob.Register(Point{})</c> is the package-qualified <c>main.Point</c>; the
+    /// encoder otherwise sends the schema's own name (<c>Point</c>), which a Go reader
+    /// must register with <c>gob.RegisterName("Point", Point{})</c>. The registration
+    /// applies to every struct whose schema has <paramref name="schema"/>'s name: a
+    /// <c>[GobStruct]</c> value or a <see cref="GobObject"/> alike. A
+    /// <see cref="GobObject"/> that carries its own <see cref="GobObject.GoName"/>
+    /// keeps it, and a <see cref="GobInterface"/> names its type itself.
+    /// </summary>
     public void Register(string goName, GobSchema schema)
     {
         ArgumentNullException.ThrowIfNull(goName);
         ArgumentNullException.ThrowIfNull(schema);
-        lock (_lock) _interfaceRegistry[goName] = (goName, schema);
+        if (goName.Length == 0)
+            throw new ArgumentException("An interface value's Go name cannot be empty: that is a nil interface.", nameof(goName));
+        lock (_lock) _interfaceNames[schema.Name] = goName;
     }
 
     /// <summary>
@@ -409,17 +423,19 @@ public sealed class GobEncoder
         }
         else if (value is GobObject go)
         {
-            goName = go.GobType;
+            // The name it was decoded under, else the registered one, else its own.
+            goName = go.GoName ?? _interfaceNames.GetValueOrDefault(go.Schema.Name) ?? go.GobType;
             type = GobFieldType.StructOf(go.Schema);
         }
         else
         {
-            var attr = value.GetType().GetCustomAttribute<GobStructAttribute>()
-                ?? throw new GobEncodeException(
+            if (value.GetType().GetCustomAttribute<GobStructAttribute>() is null)
+                throw new GobEncodeException(
                     $"Interface value type {value.GetType().Name} has no [GobStruct] attribute. Wrap a " +
                     $"value of any other type in a {nameof(GobInterface)}, which names its Go type.");
-            goName = attr.GoTypeName;
-            type = GobFieldType.StructOf(GobSchema.For(value.GetType()));
+            var schema = GobSchema.For(value.GetType());
+            goName = _interfaceNames.GetValueOrDefault(schema.Name) ?? schema.Name;
+            type = GobFieldType.StructOf(schema);
         }
 
         writer.WriteString(goName);

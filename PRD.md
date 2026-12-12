@@ -274,6 +274,7 @@ public abstract class GobFieldType
 public sealed class GobObject : IReadOnlyDictionary<string, object?>
 {
     public string GobType { get; }       // Go type name, e.g. "Point"
+    public string? GoName { get; init; } // Name Go registered it under, from an interface value: "main.Point"
     public GobSchema Schema { get; }     // Full field schema for re-encoding
 
     public object? this[string key] { get; }
@@ -316,8 +317,8 @@ public sealed class GobInterface
 }
 ```
 
-A struct in an interface names its own Go type (`GobObject.GobType`, `[GobStruct]`); a
-number, string, slice or map does not, since a C# `long` could be Go's `int`, `int64`
+A struct in an interface names its own Go type (`GobObject.GoName`, the name given to
+`GobEncoder.Register`, or the schema's name); a number, string, slice or map does not, since a C# `long` could be Go's `int`, `int64`
 or a named type. `GobInterface` names it. Go's decoder looks the name up in its
 registry: `reflect.Type.String()` for a type with no name (`int`, `string`,
 `float64`, `[]int`, `[]uint8` for `[]byte`, `map[string]int`, `[]interface {}`) and
@@ -562,9 +563,11 @@ public sealed class GobEncoder
     public void Encode(IDictionary<string, object?> value, GobSchema schema);
 
     /// <summary>
-    /// Register a concrete Go type for interface fields.
-    /// goName is the fully qualified Go name (e.g. "main.Point") — this IS package-qualified,
-    /// matching Go's gob.Register/RegisterName convention for interface concrete types.
+    /// Name the Go type a struct goes into an interface under. goName is the name Go
+    /// registered the type with (e.g. "main.Point" for gob.Register(Point{})), which is
+    /// package-qualified. Keyed by schema.Name, so it applies to a [GobStruct] value and
+    /// a GobObject alike. In an interface slot the encoder sends a decoded GobObject's
+    /// GoName first, then the registered name, then the bare schema name.
     /// </summary>
     public void Register(string goName, GobSchema schema);
 
@@ -1051,7 +1054,8 @@ _outerWriter.WriteRaw(payload);
 **Interface field encoding** mirrors Go's `encodeInterface`:
 
 1. Get concrete type name and wire type: from a `GobInterface`'s `GoName` and `Type`,
-   or for a struct from `GobObject.GobType` or the `[GobStruct]` attribute.
+   or for a struct, in order, a decoded `GobObject`'s `GoName`, the name `Register`
+   gave the schema's name, or the schema's own name.
    `WriteString(goName)` — the name Go registered the type under.
 2. Define the concrete type if the stream has not seen it. Each definition is
    appended (`-id` + wire type) to the buffer holding the interface, and that buffer is
@@ -1462,7 +1466,7 @@ Benchmarks run on every release candidate to catch performance regressions. Resu
 Documented limitations (equivalent to those in the Python port plus C#-specific items):
 
 - **Non-struct interface values need a `GobInterface`.** A decoded interface value does not keep its Go name, so re-encoding a decoded struct whose interface field holds a number, string, slice or map needs the value wrapped in a `GobInterface` naming the Go type.
-- **`interface{}` encoding requires type registration.** For Go→C# decoding, `Register()` is not needed — the gob stream embeds inline type definitions. However, for C#→C# or C#→Go encoding of interface fields, call `encoder.Register(goName, schema)` so the encoder knows the concrete type's schema. `[GobStruct]`-decorated classes are auto-registered via the source generator and do not require explicit `Register()` calls.
+- **`interface{}` encoding requires type registration.** For Go→C# decoding, `Register()` is not needed: the gob stream embeds inline type definitions, and a struct decoded from an interface keeps its Go name as `GobObject.GoName`. For C#→Go encoding of interface fields, call `encoder.Register(goName, schema)` so the encoder sends the name Go registered (`"main.Point"`) rather than the bare schema name. Nothing is registered automatically, `[GobStruct]` classes included.
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model pointers.
 - **No channel, function, or unexported fields.** Go's `encoding/gob` rejects these; gobdotnet follows suit.
 - **Array length not preserved on decoded values.** Go `[3]int` decodes to `T[]` of 3 elements; fixed-length annotation is lost (re-encoding with the correct schema restores it).
