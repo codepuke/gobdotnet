@@ -13,11 +13,11 @@ Working log for implementing gobdotnet. Claude Code reads this at the start of e
 
 ## Current state
 
-**Phase:** All 8 phases done, plus the cross-port decisions D1 to D10 (Session 12), the round-2 review items (Session 13), the round-3 rulings N1, N2, N4, N6, N7, N8, N9 and N10 (Session 14) and the round-4 rulings S1 to S14, T13 and D1 to D15 (Session 15), and `Decode<T>` with no registration (Session 16). v0.2.0 is tagged and released (`8177c8f`, CI green); version **0.2.1** is ready to tag (`CHANGELOG.md` has the v0.2.1 entry; the lead tags, pushes and rebuilds the release assets). **894 tests passing, 1 skipped** (the AOT smoke publish, which runs with `GOBDOTNET_AOT_SMOKE=1` and passes), incl. 90 go_verify cross-validation tests. No new build warnings. CI: `.github/workflows/test.yml`.
-**Last session:** 2026-12-26
+**Phase:** All 8 phases done, plus the cross-port decisions D1 to D10 (Session 12), the round-2 review items (Session 13), the round-3 rulings N1, N2, N4, N6, N7, N8, N9 and N10 (Session 14) and the round-4 rulings S1 to S14, T13 and D1 to D15 (Session 15), `Decode<T>` with no registration (Session 16), and the dependency updates (Session 17: xUnit v3, the generator on Roslyn 5.0.0, the Go harness's module path; not yet released). v0.2.0 is tagged and released (`8177c8f`, CI green); v0.2.1 is tagged (`284e4fd`). **894 tests passing, 1 skipped** (the AOT smoke publish, which runs with `GOBDOTNET_AOT_SMOKE=1` and passes), incl. 90 go_verify cross-validation tests. No new build warnings. CI: `.github/workflows/test.yml`.
+**Last session:** 2026-12-27
 **Branch:** main
 
-**Next session should start with:** the CI run after the lead pushes v0.2.1, then the open notes under "Discovered work, Session 15". NuGet is out of scope for now: installs are a tagged checkout plus `ProjectReference` (README, docs/01).
+**Next session should start with:** the CI run after the lead pushes the Session 17 commits, then the open notes under "Discovered work, Session 15". NuGet is out of scope for now: installs are a tagged checkout plus `ProjectReference` (README, docs/01).
 
 > **Environment note:** on the macOS machine, `dotnet` 10.0.400 is installed system-wide at `/opt/homebrew/bin/dotnet` and is on `PATH`. On the Linux (WSL) machine there is no system `dotnet`: SDK 10.0.405 is in `~/.dotnet` (installed with `dotnet-install.sh`, no sudo), so run `export PATH=$HOME/.dotnet:$PATH` first.
 
@@ -391,6 +391,13 @@ _(empty — all phases complete)_
 - Verified: `dotnet test` 299 passed / 0 failed / 0 skipped, including all 17 go_verify tests; snippet markers audited (16 start/end pairs, no duplicate topics; all referenced from docs/ and all docs references resolve)
 - Partial / blocked: none
 - Next session: CI/CD pipeline setup or NuGet package prep
+
+### 2026-12-27 (Session 17)
+- **Summary of changes:** dependency updates. The tests moved from xUnit v2 to xUnit v3 (`xunit.v3.mtp-off` 4.0.4, so `dotnet test` stays on VSTest), with FsCheck.Xunit.v3 and xUnit v3's own dynamic skip in place of Xunit.SkippableFact; the source generator's Roslyn reference went down from 5.3.0 to 5.0.0, so every .NET 10 SDK runs it; the Go harness's module path is `github.com/codepuke/gobdotnet/tests` (it was pygob's `github.com/you/pygob`). See the two 2026-12-27 entries in the Decisions log.
+- Packages: xunit 2.9.3 -> xunit.v3.mtp-off 4.0.4; Xunit.SkippableFact 1.5.61 removed; FsCheck.Xunit 3.3.2 -> FsCheck.Xunit.v3 3.6.1; xunit.runner.visualstudio 3.1.4 -> 4.0.2; Microsoft.NET.Test.Sdk 17.14.1 -> 18.13.0; coverlet.collector 6.0.4 -> 10.1.1; Microsoft.CodeAnalysis.CSharp 5.3.0 -> 5.13.0 in the tests and 5.0.0 (pinned low) in the generator. BenchmarkDotNet 0.15.8, Newtonsoft.Json 13.0.4 and github.com/google/uuid v1.6.0 were already the latest. `dotnet list package --outdated` lists only the generator's pin.
+- Completed: `6018de3` (Go module path), `4c40e36` (generator on Roslyn 5.0.0, tests on 5.13.0, the SDK requirement in README, docs/01 and docs/06), `9539e86` (xUnit v3), and this commit (PROGRESS).
+- Verified: before and after, the same 895 tests with the same names, outcomes and skip reasons: `dotnet test GobDotNet.slnx` 894 passed / 0 failed / 1 skipped; `GOBDOTNET_AOT_SMOKE=1` 895 passed; with Go off `PATH` 804 passed / 91 skipped, with or without `GOBDOTNET_AOT_SMOKE=1`. Debug and Release builds have the warnings as before (CS8620 1, GOB001 16, xUnit2004 1, xUnit2013 3). Every CI step run locally, and the suite from a fresh clone; the README's and CLAUDE.md's `dotnet test` commands work; coverlet writes a report. A scratch app compiled with the Roslyn 5.0 compiler (`Microsoft.Net.Compilers.Toolset` 5.0.0) got CS9057 and no generated code from the 5.3.0 generator, and generated code with no warnings from the 5.0.0 one.
+- Partial / blocked: none. Not pushed or tagged. CLAUDE.md still names `FsCheck.Xunit` and `Xunit.SkippableFact` (the lead edits CLAUDE.md); PRD.md's test-project snippet and Layer 4 text name the v2 packages, as its spec of the time.
 
 ### 2026-12-26 (Session 16)
 - **Summary of changes:** v0.2.1. A fresh-install smoke test found that `Gob.Decode<Point>(Gob.Encode(new Point { X = 3, Y = 4 }))` threw `InvalidCastException`: encoding a `[GobStruct]` type needs no registration, decoding needed `Register<T>`. `Decode<T>` (and `Gob.Decode<T>`, `TryDecode<T>`) now creates a top-level struct as `T` when no registration claims it.
