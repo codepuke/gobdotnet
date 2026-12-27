@@ -392,7 +392,7 @@ _(empty — all phases complete)_
 
 ### 2026-12-26 (Session 16)
 - **Summary of changes:** v0.2.1. A fresh-install smoke test found that `Gob.Decode<Point>(Gob.Encode(new Point { X = 3, Y = 4 }))` threw `InvalidCastException`: encoding a `[GobStruct]` type needs no registration, decoding needed `Register<T>`. `Decode<T>` (and `Gob.Decode<T>`, `TryDecode<T>`) now creates a top-level struct as `T` when no registration claims it.
-- Completed: `e591944` (the fix: `GobDecoder.Decode<T>`, `DecodeIntoTypeTests`, the AOT smoke app decoding Go fixtures with no `Register`, README and docs), and this commit (v0.2.1: version files, install snippets, CHANGELOG, PROGRESS).
+- Completed: `e591944` (the fix: `GobDecoder.Decode<T>`, `DecodeIntoTypeTests`, the AOT smoke app decoding Go fixtures with no `Register`, README and docs), `a614545` (v0.2.1: version files, install snippets, CHANGELOG, PROGRESS), and a fix to `HashFloodingTests`, which failed once with the machine at a load of 20: its fixed 1 s bound is now relative to the same number of ordinary keys (best of three, within 10 times plus 50 ms; without the seeded hashing it still fails, at about 100 times).
 - Verified: `dotnet test GobDotNet.slnx` 894 passed / 0 failed / 1 skipped; `GOBDOTNET_AOT_SMOKE=1` passes (the app decodes `struct_simple` and `struct_nested` with no `Register` call, and go_verify reads them back as Go's own); doc-example checks pass; warnings as before.
 - Partial / blocked: none. Not pushed or tagged.
 

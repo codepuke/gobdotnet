@@ -13,23 +13,40 @@ public partial class HashFloodingTests
 {
     private const int Keys = 40_000;
 
-    // Every key's halves are equal: the default hash of each is 0.
-    private static byte[] CollidingMap(bool unsigned = false)
+    // Every key's halves are equal, so the default hash of each is 0; or, for the
+    // ordinary map to compare with, keys whose default hashes all differ.
+    private static byte[] CollidingMap(bool unsigned = false, bool colliding = true)
     {
         var map = new Dictionary<object, object?>(new Seeded());
         for (long i = 1; i <= Keys; i++)
-            map[unsigned ? (object)(ulong)((i << 32) | i) : (i << 32) | i] = 1L;
+        {
+            long key = colliding ? (i << 32) | i : i;
+            map[unsigned ? (object)(ulong)key : key] = 1L;
+        }
         var keyType = unsigned ? GobFieldType.UInt : GobFieldType.Int;
         var schema = new GobSchema("Keys", ("M", GobFieldType.MapOf(keyType, GobFieldType.Int)));
         return Gob.Encode(new Dictionary<string, object?> { ["M"] = map }, schema);
     }
 
+    // The best of three runs, so a pause on a busy machine does not count.
     private static TimeSpan Time(Action work)
     {
-        var watch = Stopwatch.StartNew();
-        work();
-        return watch.Elapsed;
+        var best = TimeSpan.MaxValue;
+        for (int run = 0; run < 3; run++)
+        {
+            var watch = Stopwatch.StartNew();
+            work();
+            if (watch.Elapsed < best) best = watch.Elapsed;
+        }
+        return best;
     }
+
+    // Linear: about as long as the same number of ordinary keys takes, where the
+    // quadratic fill took over a hundred times as long. Relative, so a loaded machine
+    // slows both alike.
+    private static void AssertLinear(TimeSpan colliding, TimeSpan ordinary) =>
+        Assert.True(colliding < ordinary * 10 + TimeSpan.FromMilliseconds(50),
+            $"{Keys} colliding keys took {colliding}, ordinary ones {ordinary}");
 
     [Fact]
     public void CollidingIntegerKeys_DecodeInLinearTime()
@@ -37,10 +54,12 @@ public partial class HashFloodingTests
         foreach (bool unsigned in new[] { false, true })
         {
             byte[] bytes = CollidingMap(unsigned);
+            byte[] ordinaryBytes = CollidingMap(unsigned, colliding: false);
             Dictionary<object, object?>? map = null;
             var took = Time(() => map = Assert.IsType<Dictionary<object, object?>>(Gob.Decode<GobObject>(bytes)["M"]));
+            var ordinary = Time(() => Gob.Decode<GobObject>(ordinaryBytes));
             Assert.Equal(Keys, map!.Count);
-            Assert.True(took < TimeSpan.FromSeconds(1), $"{Keys} colliding keys took {took}");
+            AssertLinear(took, ordinary);
             Assert.Equal(1L, map[unsigned ? (object)((1UL << 32) | 1) : (1L << 32) | 1]);
         }
     }
@@ -49,13 +68,19 @@ public partial class HashFloodingTests
     public void CollidingKeys_IntoARegisteredClass_DecodeInLinearTime()
     {
         byte[] bytes = CollidingMap();
+        byte[] ordinaryBytes = CollidingMap(colliding: false);
         foreach (var register in new Action<GobDecoder>[] { d => d.Register<KeysGenerated>("Keys"), d => d.Register<KeysReflected>("Keys") })
         {
-            var dec = new GobDecoder(new MemoryStream(bytes));
-            register(dec);
+            object? Decode(byte[] data)
+            {
+                var dec = new GobDecoder(new MemoryStream(data));
+                register(dec);
+                return dec.Decode();
+            }
             object? value = null;
-            var took = Time(() => value = dec.Decode());
-            Assert.True(took < TimeSpan.FromSeconds(1), $"{Keys} colliding keys took {took}");
+            var took = Time(() => value = Decode(bytes));
+            var ordinary = Time(() => Decode(ordinaryBytes));
+            AssertLinear(took, ordinary);
             var map = value is KeysGenerated g ? g.M : ((KeysReflected)value!).M;
             Assert.Equal(Keys, map.Count);
             Assert.Equal(1L, map[(7L << 32) | 7]);
