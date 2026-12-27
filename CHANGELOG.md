@@ -19,7 +19,6 @@ collection types that contain themselves. Install it the same way, at tag
   `Dictionary<DateTimeOffset, V>`, times at one instant in two zones or under
   100 ns apart. The message says how many keys collapsed and what keeps them
   apart.
-
 - **`Encode<T>` goes by the value's own type when `T` is `object`, an
   interface or an abstract class**, and by `T` otherwise. `Encode<object>(42L)`,
   a `[GobStruct]` instance typed `object`, and every item of a
@@ -34,18 +33,15 @@ collection types that contain themselves. Install it the same way, at tag
   with a value as its value, where both threw. The README's `[]T` row now says
   which types declare a slice (`List<T>`, `IList<T>`, `T[]`) and which encode
   as one in a `SliceOf` slot (any `IEnumerable` but a string).
-
 - **A string with a lone surrogate throws `GobEncodeException`** when
   encoded, in a value or a name; v0.1.0 wrote U+FFFD in its place, so the
   string changed silently. Encoding is strict with no option, as decoding is
   by default.
-
 - **A `List<byte>` or `IList<byte>` property is Go's `[]byte`**, on both paths
   and at any position (a property, an element, a map value), not a `[]uint`,
   which no Go program means by a byte list: Go refused it ("wrong type
   ([]uint8)"). It encodes as a copy, and a decoded `[]byte`, an absent one
   included, goes into such a property as a new `List<byte>`, where it threw.
-
 - **Inherited properties are wire fields on the source-generated path too**,
   base-most class first. Adding `partial` to a `[GobStruct]` class used to drop
   its base classes' properties from the wire with no diagnostic, while
@@ -58,7 +54,6 @@ collection types that contain themselves. Install it the same way, at tag
   private one) is not a field, and one whose setter it cannot call is not set,
   on both paths; inherited `required` members are set, so the generated code
   compiles.
-
 - **A value of the wrong C# type for its Go kind throws `GobEncodeException`**,
   where v0.1.0 wrote something else or let a platform exception out: `3.7` in
   an `int` field went out as 4, `"12"` as 12, a `char` as its code, a string
@@ -75,7 +70,6 @@ collection types that contain themselves. Install it the same way, at tag
   definition than the field's. Exceptions from user code while encoding
   (getters, semantic conversions) are wrapped as codec exceptions already
   were, with the original as `InnerException`.
-
 - **An empty map field is sent**, with a count of 0, as Go sends one; only a
   null map is omitted. v0.1.0 omitted empty maps, so Go read `map[string]int{}`
   back as nil, and a Go receiver that wrote to it panicked. An absent map field
@@ -83,7 +77,6 @@ collection types that contain themselves. Install it the same way, at tag
   re-encodes as an empty map; set the field to null to send a nil map. Empty
   slice fields are omitted whatever `IEnumerable` holds them (only an empty
   `ICollection` was), and a lazy sequence is enumerated once.
-
 - **An absent array field decodes to `null`**, not an empty `object?[]`. Go
   omits an array field only when it is a nil pointer (`*[3]int`), and v0.1.0
   wrote the empty array back as a count of 0, which Go rejects ("length
