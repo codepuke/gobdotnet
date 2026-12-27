@@ -470,9 +470,21 @@ internal static class Poco
             }
             dict[k] = v;
         }
+        if (dict.Count < map.Count)
+        {
+            why = MapKeysCollapsed(map.Count - dict.Count, args[0]);
+            return false;
+        }
         result = dict;
         return true;
     }
+
+    /// <summary>Why a decoded map cannot become a dictionary whose key type makes some of its keys one.</summary>
+    internal static string MapKeysCollapsed(int lost, Type keyType) =>
+        $"{lost} of its keys are distinct in Go but equal as {Describe(keyType)}" +
+        (keyType == typeof(DateTimeOffset)
+            ? " (times at one instant in two zones, or under 100 ns apart, are one DateTimeOffset: decode without codecs to keep them apart, as GobEncoded keys)"
+            : "");
 
     private static bool IsInteger(Type t) =>
         t == typeof(long) || t == typeof(int) || t == typeof(short) || t == typeof(sbyte)

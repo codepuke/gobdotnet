@@ -172,23 +172,30 @@ Console.WriteLine(again.SequenceEqual(bytes));        // True
 ## Maps
 
 A Go map decodes to a `Dictionary<object, object?>`, whatever its key and value
-types. Its keys follow .NET equality, which differs from Go's in a few places. Go
-keys that are distinct in Go but equal in .NET collapse into one entry, holding the
-value read last:
+types. Its keys follow .NET equality, which differs from Go's in a few places, so
+keys that are distinct in Go can be equal in .NET. A map that would lose entries that
+way throws `GobDecodeException`, saying how many of its keys are equal here and what
+keeps them apart; nothing is dropped silently. The cases:
 
 - In a `map[any]V`, integers of different Go types with the same value, such as
   `int(1)` and `int64(1)`, both decode to the `long` 1. Unsigned integers all decode
-  to `ulong`, and floats to `double`, in the same way.
+  to `ulong`, and floats to `double`, in the same way. Decode with `WrapInterfaces`
+  to keep them apart: each key is then a `GobInterface` that compares by its Go name
+  and value (see
+  [Interface values](#keeping-every-interface-values-go-name-wrapinterfaces)).
+- Two `time.Time` keys at one instant in two zones, or less than 100 ns apart, are
+  one `DateTimeOffset`. Go sends map keys without their type name, so they decode as
+  `GobEncoded`, which stay apart; the error comes when they go into a registered
+  class's `Dictionary<DateTimeOffset, V>` through a codec. Decode without one to keep
+  the `GobEncoded` keys.
+- Strings that are not valid UTF-8, decoded with `GobStringErrors.Replace`, can
+  become one string (see [Strings](#strings)). The default, `Strict`, refuses them.
 - Go keeps every NaN key of a `map[float64]V` as its own entry, since NaN never
-  equals itself. .NET's `double.Equals` treats all NaNs as equal, so they become one
-  entry.
-
-Decode with `WrapInterfaces` to keep the keys of a `map[any]V` apart: each is then a
-`GobInterface` that compares by its Go name and value (see
-[Interface values](#keeping-every-interface-values-go-name-wrapinterfaces)).
+  equals itself. .NET's `double.Equals` treats all NaNs as equal, so such a map
+  cannot be decoded.
 
 Struct and array keys decode to `GobObject` and `object?[]`, which compare by
-reference. No entries collapse, but finding one by value means iterating over the
+reference. No two are equal, but finding one by value means iterating over the
 dictionary.
 
 A stream chooses its map keys, and .NET's default hash of a `long` XORs its two
@@ -229,8 +236,8 @@ surrogate, which UTF-8 cannot encode, throws `GobEncodeException` rather than go
 out with U+FFFD in its place.
 
 Replacing is lossy. Distinct Go strings can decode to the same .NET string, so
-Go's `map[string]int{"\xff": 1, "\xfe": 2}` decodes to one entry, `"\uFFFD"`, holding
-whichever value came last.
+Go's `map[string]int{"\xff": 1, "\xfe": 2}` would decode to one entry, `"\uFFFD"`:
+that throws `GobDecodeException` instead (see [Maps](#maps)).
 
 ## Errors
 

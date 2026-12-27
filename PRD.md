@@ -110,7 +110,7 @@ This section is the definitive reference. See also the Go source at `encoding/go
 
 **Complex:** two floats (real then imaginary).
 
-**String / `[]byte`:** unsigned int length, then raw bytes. A Go string may hold any bytes; the decoder rejects one that is not valid UTF-8 unless `GobDecoder.StringErrors` is `GobStringErrors.Replace`, which substitutes U+FFFD (lossily: distinct keys can collapse).
+**String / `[]byte`:** unsigned int length, then raw bytes. A Go string may hold any bytes; the decoder rejects one that is not valid UTF-8 unless `GobDecoder.StringErrors` is `GobStringErrors.Replace`, which substitutes U+FFFD (lossily: distinct keys can become one, which is a decode error).
 
 ### Composite Types
 

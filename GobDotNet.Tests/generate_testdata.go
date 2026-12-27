@@ -233,6 +233,11 @@ type HasMap struct {
 	X int
 }
 
+// TimeKeys has a map keyed by time.Time.
+type TimeKeys struct {
+	M map[time.Time]string
+}
+
 // HasBytes has a []byte field, which Go omits when empty.
 type HasBytes struct {
 	B []byte
@@ -885,6 +890,11 @@ func main() {
 		},
 	})
 
+	// Two time.Time keys at one instant in two zones: distinct in Go, one
+	// DateTimeOffset in .NET.
+	genFresh(dir, "time_keys", inOrder("\x03utc", "\x05zoned"), M{"type": "struct",
+		"value": M{"gob_type": "TimeKeys", "M": M{"2024-03-01T12:00:00Z": "utc", "2024-03-01T13:00:00+01:00": "zoned"}}})
+
 	// Nil interfaces: first in a []any, as a map value and as a map key, and a
 	// top-level nil interface (Encode(&x) with x a nil any).
 	genFresh(dir, "interface_nils", nil, M{"type": "multi",
@@ -1021,6 +1031,9 @@ func encodeFresh(name string, e *gob.Encoder) {
 		must(e.Encode(ValArray{B: 7}))
 	case "array_field":
 		must(e.Encode(ValArray{A: [3]int{1, 2, 3}, B: 7}))
+	case "time_keys":
+		at := time.Date(2024, time.March, 1, 12, 0, 0, 0, time.UTC)
+		must(e.Encode(TimeKeys{M: map[time.Time]string{at: "utc", at.In(time.FixedZone("", 3600)): "zoned"}}))
 	case "interface_nils":
 		must(e.Encode([]any{nil, 1}))
 		must(e.Encode(map[string]any{"a": nil}))

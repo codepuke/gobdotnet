@@ -45,19 +45,18 @@ public class StringErrorsTests
     }
 
     [Fact]
-    public void Replace_DecodesLossily_AndTheKeysCollapse()
+    public void Replace_DecodesLossily_AndKeysThatCollapse_AreAnError()
     {
         var dec = new GobDecoder(new MemoryStream(Fixture("map_invalid_utf8")))
         {
             StringErrors = GobStringErrors.Replace,
         };
 
-        var map = Assert.IsType<Dictionary<object, object?>>(dec.Decode());
-
-        // Both keys become "�"; the later entry wins.
-        var (key, value) = Assert.Single(map);
-        Assert.Equal("�", key);
-        Assert.Equal(1L, value);
+        // Both keys become "�": one entry for two, which is a decode error, never a
+        // silent last-wins.
+        var error = Assert.Throws<GobDecodeException>(() => dec.Decode());
+        Assert.Contains("1 of its keys are distinct in Go but equal here", error.Message);
+        Assert.Contains("StringErrors.Replace", error.Message);
     }
 
     [Fact]

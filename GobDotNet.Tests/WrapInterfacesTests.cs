@@ -122,9 +122,9 @@ public class WrapInterfacesTests
         Assert.Equal(4L, wrapped[new GobInterface("float64", GobFieldType.Float, 1.0)]);
         Assert.Equal(5L, wrapped[new GobInterface("string", GobFieldType.String, "a")]);
 
-        // Without the option int(1) and int64(1) are both 1L: one entry.
-        var plain = Assert.IsType<Dictionary<object, object?>>(Gob.Decode(Fixture("interface_any_keys")));
-        Assert.Equal(4, plain.Count);
+        // Without the option int(1) and int64(1) are both 1L: one entry for two, an error.
+        var error = Assert.Throws<GobDecodeException>(() => Gob.Decode(Fixture("interface_any_keys")));
+        Assert.Contains(nameof(GobDecoder.WrapInterfaces), error.Message);
     }
 
     [Fact]

@@ -159,6 +159,8 @@ public static class GobGenerated
                     $"{Poco.Describe(typeof(TValue))}" + Inner(ex));
             }
         }
+        if (dict.Count < map.Count)
+            throw new ConversionFailedException(Poco.MapKeysCollapsed(map.Count - dict.Count, typeof(TKey)));
         return dict;
     }
 

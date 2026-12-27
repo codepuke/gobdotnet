@@ -12,6 +12,14 @@ collection types that contain themselves. Install it the same way, at tag
 
 ### Breaking changes
 
+- **A map whose keys are distinct in Go but equal in .NET throws
+  `GobDecodeException`**, where v0.1.0 kept the value read last: `int(1)` and
+  `int64(1)` in a `map[any]V` without `WrapInterfaces`, NaN keys, strings
+  decoded with `StringErrors.Replace`, and, going into a registered class's
+  `Dictionary<DateTimeOffset, V>`, times at one instant in two zones or under
+  100 ns apart. The message says how many keys collapsed and what keeps them
+  apart.
+
 - **`Encode<T>` goes by the value's own type when `T` is `object`, an
   interface or an abstract class**, and by `T` otherwise. `Encode<object>(42L)`,
   a `[GobStruct]` instance typed `object`, and every item of a

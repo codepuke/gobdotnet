@@ -547,6 +547,15 @@ public sealed class GobDecoder
             var key = DecodeFieldValue(wt.Key) ?? GobNil.Value;
             dict[key] = DecodeFieldValue(wt.Elem);
         }
+        // Keys distinct in Go can be equal here; never keep one of them silently.
+        if ((ulong)dict.Count < count)
+            throw new GobDecodeException(
+                $"A gob map of {count} entries decodes to {dict.Count}: {count - (ulong)dict.Count} of its keys are " +
+                "distinct in Go but equal here. Interface keys of two Go types, such as int(1) and int64(1), stay " +
+                $"apart with {nameof(WrapInterfaces)}; times at one instant in two zones, or under 100 ns apart, stay " +
+                $"apart decoded without codecs, as GobEncoded; strings decoded with {nameof(StringErrors)}." +
+                $"{nameof(GobStringErrors.Replace)} stay apart with {nameof(GobStringErrors.Strict)}; NaN keys, which " +
+                "Go keeps apart, cannot be.");
         return dict;
     }
 
