@@ -68,6 +68,15 @@ public sealed class GobEncoder
         }
     }
 
+    /// <summary>
+    /// Writes <paramref name="value"/> as a top-level value of the Go type its C# type
+    /// maps to: <typeparamref name="T"/>'s, or the value's own type when
+    /// <typeparamref name="T"/> is <c>object</c>, an interface or an abstract class. A
+    /// <see cref="TimeSpan"/> is a <c>time.Duration</c>, a nullable with a value its
+    /// value, and a null <c>object</c> Go's top-level nil interface. A null of any other
+    /// type throws <see cref="GobEncodeException"/>, as does a type with no Go mapping
+    /// (give its type with <see cref="Encode(object?, GobFieldType)"/>).
+    /// </summary>
     public void Encode<T>(T value) => Run(() => EncodeTopLevel(value, typeof(T)));
 
     public void Encode(IDictionary<string, object?> value, GobSchema schema)
@@ -110,12 +119,7 @@ public sealed class GobEncoder
                     EncodeStructValue(st.Schema, value);
                     break;
                 default:
-                    int typeId = GetOrAllocateTypeId(type);
-                    EmitValueMessage(typeId, w =>
-                    {
-                        w.WriteUInt(0); // singleton wrapper
-                        EncodeFieldValue(type, value, w);
-                    });
+                    EncodeTyped(value, type);
                     break;
             }
         });
@@ -227,21 +231,36 @@ public sealed class GobEncoder
 
     // ── Top-level dispatch ────────────────────────────────────────────────────
 
+    /// <summary>
+    /// Writes a top-level value of a C# type: <paramref name="declaredType"/> is the
+    /// <c>T</c> of <see cref="Encode{T}(T)"/>. When it says nothing of the value
+    /// (<c>object</c>, an interface or an abstract class) the value's own type decides,
+    /// so a value held as <c>object</c> goes out as itself. A null <c>object</c> is Go's
+    /// top-level nil interface, as <c>Encode(&amp;x)</c> with <c>x</c> a nil <c>any</c>
+    /// writes it; a null of any other type cannot be a top-level gob value.
+    /// </summary>
     private void EncodeTopLevel(object? value, Type declaredType)
     {
+        if (value is null)
+        {
+            if (declaredType == typeof(object))
+            {
+                EncodeTopLevelInterface(null);
+                return;
+            }
+            throw new GobEncodeException(
+                $"Cannot encode a null {Poco.Describe(declaredType)}: a top-level gob value cannot be nil. Only a " +
+                "null object goes out, as Go's top-level nil interface.");
+        }
+        var type = declaredType == typeof(object) || declaredType.IsInterface || declaredType.IsAbstract
+            ? value.GetType()
+            : Nullable.GetUnderlyingType(declaredType) ?? declaredType;
+
         // A top-level interface value, as Go's Encode(&x) with x any: the interface
         // type's ID, the singleton wrapper, then the interface value itself.
-        if (value is GobInterface iface)
+        if (value is GobInterface or GobNil)
         {
-            EncodeTopLevelInterface(iface);
-            return;
-        }
-
-        // Scalars — emit bootstrap type message with singleton wrapper.
-        int? bsId = GetBootstrapTypeIdForCSharpType(declaredType);
-        if (bsId.HasValue)
-        {
-            EmitScalarMessage(bsId.Value, value);
+            EncodeTopLevelInterface(value is GobNil ? null : value);
             return;
         }
 
@@ -260,27 +279,35 @@ public sealed class GobEncoder
         }
 
         // [GobStruct] type: source-generated, or read by reflection.
-        if (value != null && GobGenerated.IsGobStruct(declaredType))
+        if (GobGenerated.IsGobStruct(type))
         {
-            var schema = GobSchema.For(declaredType);
-            EncodeStructValue(schema, value);
+            EncodeStructValue(GobSchema.For(type), value);
             return;
         }
 
-        // Codec/marshaler types (DateTimeOffset, Guid, etc.)
-        GobFieldType? mft = null;
-        try { mft = GobFieldTypeHelper.FromCSharpType(declaredType); }
-        catch (Exception ex) when (!GobReflection.IsDisabledError(ex)) { }
-        if (mft is MarshalerFieldType mf)
+        // Anything else by the Go type its C# type maps to, as a field of that type
+        // would be: a scalar, TimeSpan (a time.Duration), a codec type, a collection.
+        GobFieldType? ft = null;
+        try { ft = GobFieldTypeHelper.FromCSharpType(type); }
+        catch (GobEncodeException ex) when (!GobReflection.IsDisabledError(ex)) { }
+        if (ft is null or PrimitiveType { BootstrapId: BootstrapTypeIds.Interface })
+            throw new GobEncodeException(
+                $"Cannot encode a {Poco.Describe(type)} as a top-level gob value: gobdotnet maps no Go type to it. " +
+                "For a sequence or a map of another type, give its Go type, as in Encode(value, " +
+                "GobFieldType.SliceOf(GobFieldType.Int)); for a struct, use a GobObject, a GobSchema or a " +
+                "[GobStruct] type.");
+        EncodeTyped(value, ft);
+    }
+
+    /// <summary>A top-level value of a Go type that is not an interface: its type ID, the singleton wrapper, the value.</summary>
+    private void EncodeTyped(object? value, GobFieldType type)
+    {
+        int typeId = GetOrAllocateTypeId(type);
+        EmitValueMessage(typeId, w =>
         {
-            EncodeMarshalerTopLevel(mf, value);
-            return;
-        }
-
-        // Collections.
-        if (TryEncodeTopLevelCollection(value, declaredType)) return;
-
-        throw new GobEncodeException($"Cannot encode type {declaredType.FullName} as top-level gob value.");
+            w.WriteUInt(0); // singleton wrapper
+            EncodeFieldValue(type, value, w);
+        });
     }
 
     // A top-level interface value: the interface type's ID, the singleton wrapper, then
@@ -291,45 +318,6 @@ public sealed class GobEncoder
             w.WriteUInt(0);
             EncodeFieldValue(GobFieldType.Interface, value, w);
         });
-
-    private bool TryEncodeTopLevelCollection(object? value, Type declaredType)
-    {
-        GobFieldType? ft = null;
-        try { ft = GobFieldTypeHelper.FromCSharpType(declaredType); }
-        catch (Exception ex) when (!GobReflection.IsDisabledError(ex)) { return false; }
-
-        if (ft is SliceType sl)
-        {
-            int typeId = EnsureSliceTypeDef(sl);
-            EmitValueMessage(typeId, bw =>
-            {
-                bw.WriteUInt(0); // singleton wrapper
-                EncodeFieldValue(sl, value, bw);
-            });
-            return true;
-        }
-        if (ft is ArrayType ar)
-        {
-            int typeId = EnsureArrayTypeDef(ar);
-            EmitValueMessage(typeId, bw =>
-            {
-                bw.WriteUInt(0); // singleton wrapper
-                EncodeFieldValue(ar, value, bw);
-            });
-            return true;
-        }
-        if (ft is MapType m)
-        {
-            int typeId = EnsureMapTypeDef(m);
-            EmitValueMessage(typeId, bw =>
-            {
-                bw.WriteUInt(0); // singleton wrapper
-                EncodeFieldValue(m, value, bw);
-            });
-            return true;
-        }
-        return false;
-    }
 
     private void EncodeMarshalerTopLevel(MarshalerFieldType mf, object? value)
     {
@@ -983,13 +971,6 @@ public sealed class GobEncoder
         buffer.SetLength(0);
     }
 
-    private void EmitScalarMessage(int typeId, object? value) =>
-        EmitValueMessage(typeId, w =>
-        {
-            w.WriteUInt(0); // singleton wrapper
-            EncodeFieldValue(GobFieldType.FromBootstrapId(typeId), value, w);
-        });
-
     private void EmitFramedBytes(byte[] payload)
     {
         _writer.WriteUInt((ulong)payload.Length);
@@ -997,18 +978,6 @@ public sealed class GobEncoder
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
-
-    private static int? GetBootstrapTypeIdForCSharpType(Type t)
-    {
-        if (t == typeof(long) || t == typeof(int) || t == typeof(short) || t == typeof(sbyte)) return BootstrapTypeIds.Int;
-        if (t == typeof(ulong) || t == typeof(uint) || t == typeof(ushort) || t == typeof(byte)) return BootstrapTypeIds.UInt;
-        if (t == typeof(bool)) return BootstrapTypeIds.Bool;
-        if (t == typeof(double) || t == typeof(float)) return BootstrapTypeIds.Float;
-        if (t == typeof(Complex)) return BootstrapTypeIds.Complex;
-        if (t == typeof(string)) return BootstrapTypeIds.String;
-        if (t == typeof(byte[])) return BootstrapTypeIds.Bytes;
-        return null;
-    }
 
     private static bool IsZeroValue(GobFieldType ft, object? value)
     {

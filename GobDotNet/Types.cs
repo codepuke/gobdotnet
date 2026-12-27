@@ -230,7 +230,8 @@ public sealed class GobSchema
 /// <see cref="GobInterface"/>'s value, or the top-level value, which then goes out as a
 /// top-level interface value, as Go's <c>Encode(&amp;x)</c> with <c>x any</c> sends. A
 /// <see cref="GobObject"/> or <c>[GobStruct]</c> value in an interface needs no wrapper.
-/// A <see langword="null"/> <see cref="Value"/> sends the type's zero value.
+/// A <see langword="null"/> <see cref="Value"/> sends the type's zero value, except for
+/// an array type, which needs its elements.
 /// <para>
 /// A decoder with <see cref="GobDecoder.WrapInterfaces"/> returns one for every non-nil
 /// interface value, with the name Go sent and the decoded value's wire type, so it

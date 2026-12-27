@@ -76,7 +76,7 @@ re-encodes to what Go sent.
 | `complex128` | `System.Numerics.Complex` | |
 | `string` | `string` | Must be valid UTF-8 unless `StringErrors` is `Replace`. On encode, a lone surrogate (which UTF-8 cannot hold) throws `GobEncodeException` |
 | `[]byte` | `byte[]`, `List<byte>` | `List<byte>` and `IList<byte>` properties are the bytes type too (Go's `[]uint8` is `[]byte`); a decoded `[]byte` goes into one as a new list |
-| `[]T` | `List<T>` or `T[]` | Decodes as `List<object?>`; any `IEnumerable<T>` encodes |
+| `[]T` | `List<T>`, `IList<T>` or `T[]` | Decodes as `List<object?>`. As a declared property or `Encode<T>` type: `List<T>`, `IList<T>`, `T[]` (and `byte[]` or `List<byte>` for `[]byte`); as a value in a `SliceOf` slot, any `IEnumerable` but a string |
 | `[N]T` | `object?[]` of length N; encode via `GobFieldType.ArrayOf` | Exactly N elements. An absent field (Go omits only a nil `*[N]T`) decodes to null, like an absent struct field. A decoded struct re-encodes its arrays as arrays; a top-level one needs `Encode(arr, GobFieldType.ArrayOf(...))`. A C# array property derives as a slice |
 | `map[K]V` | `Dictionary<K, V>` | Decodes as `Dictionary<object, object?>`. A nil Go map (or nil `*map`) and an empty one both decode to an empty map, and re-encode as an empty map, so Go reads a non-nil map back. Set the field to null to send Go a nil map |
 | `struct` | `[GobStruct]` POCO or `GobObject` | POCO requires registration |

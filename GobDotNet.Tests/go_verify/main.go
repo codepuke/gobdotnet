@@ -706,6 +706,30 @@ func run(testName string, data []byte) {
 		}
 		writeOK(map[string]any{"M": v.M, "MNil": v.M == nil, "N": v.N, "NNil": v.N == nil, "X": v.X})
 
+	// A []any, a map[string]any, a map[any]int and a top-level interface, each
+	// value reported with its Go type.
+	case "interface_nils":
+		dec := gob.NewDecoder(bytes.NewReader(data))
+		var list []any
+		var byName map[string]any
+		var byAny map[any]int
+		var top any = "not decoded"
+		for i, v := range []any{&list, &byName, &byAny, &top} {
+			if err := dec.Decode(v); err != nil {
+				writeErr(fmt.Sprintf("decode value %d: %v", i, err))
+				return
+			}
+		}
+		keys := map[string]int{}
+		for k, n := range byAny {
+			keys[fmt.Sprintf("%T(%v)", k, k)] = n
+		}
+		items := make([]any, len(list))
+		for i, e := range list {
+			items[i] = typedValue(e)
+		}
+		writeOK([]any{items, map[string]any{"a": typedValue(byName["a"])}, keys, typedValue(top)})
+
 	// A stream of HasBytes, each B reported as a list of numbers.
 	case "has_bytes":
 		dec := gob.NewDecoder(bytes.NewReader(data))

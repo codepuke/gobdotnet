@@ -12,6 +12,21 @@ collection types that contain themselves. Install it the same way, at tag
 
 ### Breaking changes
 
+- **`Encode<T>` goes by the value's own type when `T` is `object`, an
+  interface or an abstract class**, and by `T` otherwise. `Encode<object>(42L)`,
+  a `[GobStruct]` instance typed `object`, and every item of a
+  `List<object>` encoded in a loop threw "Cannot encode type System.Object";
+  they now go out as what they are, and `Encode<IReadOnlyList<long>>` as a
+  slice. **`Encode<object?>(null)` writes Go's top-level nil interface**
+  (`03 10 00 00`, what Go's `Encode(&x)` writes for a nil `any`), as
+  `Encode(null, GobFieldType.Interface)` does; **a null of any other `T`
+  throws** `GobEncodeException` saying it is null and naming `T` (v0.1.0 wrote
+  an empty string for a null `string`, and an empty collection for a null
+  one). A top-level `TimeSpan` goes out as a `time.Duration` and a `Nullable<T>`
+  with a value as its value, where both threw. The README's `[]T` row now says
+  which types declare a slice (`List<T>`, `IList<T>`, `T[]`) and which encode
+  as one in a `SliceOf` slot (any `IEnumerable` but a string).
+
 - **A string with a lone surrogate throws `GobEncodeException`** when
   encoded, in a value or a name; v0.1.0 wrote U+FFFD in its place, so the
   string changed silently. Encoding is strict with no option, as decoding is

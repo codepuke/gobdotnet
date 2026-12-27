@@ -1,0 +1,16 @@
+{
+  "type": "multi",
+  "value": [
+    [
+      null,
+      1
+    ],
+    {
+      "a": null
+    },
+    {
+      "\u003cnil\u003e": 1
+    },
+    null
+  ]
+}

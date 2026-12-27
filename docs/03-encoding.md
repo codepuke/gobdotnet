@@ -39,6 +39,18 @@ is `0x00` followed by the encoded value.
 > Go's map iteration order is non-deterministic, so gob output containing a map is not
 > byte-stable. Compare decoded values structurally, never byte-for-byte.
 
+## What a top-level value goes out as
+
+`Encode<T>(value)` works the Go type out from the C# type: `T`'s, or, when `T` says
+nothing of the value (`object`, an interface such as `IReadOnlyList<long>`, an
+abstract class), the value's own type, so a value held as `object` goes out as
+itself, a `[GobStruct]` instance included. A `TimeSpan` goes out as a
+`time.Duration` and a nullable with a value as its value. A null `object`
+(`Encode<object?>(null)`) is Go's top-level nil interface, the bytes `03 10 00 00`
+that Go's `Encode(&x)` writes for a nil `any`; a null of any other type throws
+`GobEncodeException`, since a top-level gob value cannot be nil. A type gob has no
+mapping for (a lazy `IEnumerable<T>`, a `char`, a `decimal`) throws too, naming it.
+
 ## Top-level values with their Go type
 
 `Encode(value)` works the Go type out from the C# type, which a decoded top-level

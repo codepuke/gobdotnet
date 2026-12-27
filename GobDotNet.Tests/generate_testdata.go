@@ -885,6 +885,11 @@ func main() {
 		},
 	})
 
+	// Nil interfaces: first in a []any, as a map value and as a map key, and a
+	// top-level nil interface (Encode(&x) with x a nil any).
+	genFresh(dir, "interface_nils", nil, M{"type": "multi",
+		"value": []any{[]any{nil, 1}, M{"a": nil}, M{"<nil>": 1}, nil}})
+
 	// A []byte field, then the same type with it empty, which Go omits.
 	genFresh(dir, "bytes_field", nil, M{"type": "multi",
 		"value": []any{M{"gob_type": "HasBytes", "B": []int{1, 2, 3}, "N": 1}, M{"gob_type": "HasBytes", "B": []int{}, "N": 2}}})
@@ -1016,6 +1021,12 @@ func encodeFresh(name string, e *gob.Encoder) {
 		must(e.Encode(ValArray{B: 7}))
 	case "array_field":
 		must(e.Encode(ValArray{A: [3]int{1, 2, 3}, B: 7}))
+	case "interface_nils":
+		must(e.Encode([]any{nil, 1}))
+		must(e.Encode(map[string]any{"a": nil}))
+		must(e.Encode(map[any]int{nil: 1}))
+		var x any
+		must(e.Encode(&x))
 	case "bytes_field":
 		must(e.Encode(HasBytes{B: []byte{1, 2, 3}, N: 1}))
 		must(e.Encode(HasBytes{N: 2}))
