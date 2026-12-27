@@ -123,6 +123,13 @@ collection types that contain themselves. Install it the same way, at tag
   one type.
 - An encode abandoned by an exception left type IDs reserved without their
   definitions, which a later encode on the same encoder could reference.
+- **Deep type definitions killed the process.** Re-encoding a decoded value
+  whose struct types nest about 1,500 deep (a 40 KB stream) on a 1 MiB stack
+  overflowed it in the type definition walk, which had no stack check. Every
+  recursive type function now checks the stack and throws
+  `GobEncodeException`. The encoder also enforces its decoder's 10,000-level
+  limit, counting levels as the decoder does, so it no longer writes values
+  its own decoder refuses on a thread with a large stack.
 - **An `Encode` call that throws now writes nothing and changes nothing.** A
   value that failed inside an interface left the types whose definitions sat
   in the discarded interface buffer marked as sent, so every later value of

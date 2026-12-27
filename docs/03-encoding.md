@@ -206,6 +206,13 @@ catch (GobEncodeException ex) { /* unsupported type, missing codec, schema error
 `BigInteger` as a `[GobStruct]` property type throws `GobEncodeException` at schema
 derivation. That is deliberate: fail loud rather than silently truncate.
 
+A value nested more than 10,000 levels deep throws `GobEncodeException`, as its decoder
+would refuse it: each interface value, and each struct, slice, array or map inside a
+value, is a level, and so is each struct or collection type whose definition is being
+built. The thread's stack usually runs out first (about 1 KiB per level), which throws
+`GobEncodeException` too, saying to encode on a thread with a larger stack; see
+[Decoding](04-decoding.md#deeply-nested-values).
+
 An `Encode` call is all or nothing. Everything it writes, type definitions and the
 value, reaches the stream only when the call succeeds; one that throws writes
 nothing and leaves the encoder as it was, so the types it would have defined are

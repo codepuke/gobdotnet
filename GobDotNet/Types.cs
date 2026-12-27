@@ -194,6 +194,11 @@ public sealed class GobSchema
     {
         if (derived.TryGetValue(t, out var known)) return known;
         if (s_derived.TryGetValue(t, out known)) return known;
+        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            throw new GobEncodeException(
+                $"The [GobStruct] types that {t.Name} leads to nest too deeply to describe: this thread's stack " +
+                "ran out. Describe them on a thread created with a larger stack, such as " +
+                "new Thread(work, maxStackSize: 16 * 1024 * 1024).");
 
         var attr = t.GetCustomAttribute<GobStructAttribute>()
             ?? throw new GobEncodeException($"Type {t.Name} is not decorated with [GobStruct].");

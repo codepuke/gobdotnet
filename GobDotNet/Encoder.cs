@@ -38,6 +38,9 @@ public sealed class GobEncoder
     private readonly Dictionary<GobSchema, string> _interfaceNames = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, IGobCodec> _codecs;
     private int _nextId = BootstrapTypeIds.FirstUserId;
+    // Levels of the value and type definitions being written, counted as the decoder
+    // counts them (see EnterNesting).
+    private int _depth;
     private readonly object _lock = new();
 
     // Where type definitions go while an interface's concrete type is being defined,
@@ -150,6 +153,7 @@ public sealed class GobEncoder
                 _collectionsInProgress.Clear();
                 _defTarget = null;
                 _sink = _writer;
+                _depth = 0;
                 _staged.SetLength(0);
                 // Keep a large value's buffer no longer than the call that needed it.
                 if (_staged.Capacity > 1 << 20) _staged.Capacity = 0;
@@ -157,14 +161,33 @@ public sealed class GobEncoder
         }
     }
 
-    // Encoding recurses once per level of the value; a StackOverflowException cannot
-    // be caught, so refuse a value nested too deeply for this thread's stack.
+    // Encoding recurses once per level of the value and of its types' definitions; a
+    // StackOverflowException cannot be caught, so refuse a value or type nested too
+    // deeply for this thread's stack.
     private static void EnsureStack()
     {
         if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
             throw new GobEncodeException(
                 "Value is nested too deeply to encode: this thread's stack ran out. Encode on a " +
                 "thread created with a larger stack, such as new Thread(work, maxStackSize: 16 * 1024 * 1024).");
+    }
+
+    /// <summary>
+    /// Enters a level, as the decoder does, so the encoder writes nothing its decoder
+    /// refuses: each interface value and each struct, slice, array or map inside a value
+    /// is a level (a top-level struct, and a struct that is an interface's concrete
+    /// value, are not), and so is each struct or collection type whose definition is
+    /// being built. Past <see cref="GobDecoder.MaxDepth"/> levels, or when the stack
+    /// runs low, it throws. The matching decrement needs no finally block: an exception
+    /// abandons the call, and <see cref="Run"/> resets the count.
+    /// </summary>
+    private void EnterNesting()
+    {
+        if (++_depth > GobDecoder.MaxDepth)
+            throw new GobEncodeException(
+                $"Value nests deeper than the maximum depth a GobDecoder accepts ({GobDecoder.MaxDepth} levels " +
+                "of interfaces, structs, slices, arrays and maps, counting the type definitions it needs).");
+        EnsureStack();
     }
 
     /// <summary>
@@ -266,7 +289,7 @@ public sealed class GobEncoder
         EmitValueMessage(BootstrapTypeIds.Interface, w =>
         {
             w.WriteUInt(0);
-            EncodeInterfaceValue(value, w);
+            EncodeFieldValue(GobFieldType.Interface, value, w);
         });
 
     private bool TryEncodeTopLevelCollection(object? value, Type declaredType)
@@ -281,7 +304,7 @@ public sealed class GobEncoder
             EmitValueMessage(typeId, bw =>
             {
                 bw.WriteUInt(0); // singleton wrapper
-                EncodeSliceElements(sl.Elem, value, bw);
+                EncodeFieldValue(sl, value, bw);
             });
             return true;
         }
@@ -291,7 +314,7 @@ public sealed class GobEncoder
             EmitValueMessage(typeId, bw =>
             {
                 bw.WriteUInt(0); // singleton wrapper
-                EncodeArrayElements(ar, value, bw);
+                EncodeFieldValue(ar, value, bw);
             });
             return true;
         }
@@ -301,7 +324,7 @@ public sealed class GobEncoder
             EmitValueMessage(typeId, bw =>
             {
                 bw.WriteUInt(0); // singleton wrapper
-                EncodeMapElements(m, value, bw);
+                EncodeFieldValue(m, value, bw);
             });
             return true;
         }
@@ -400,7 +423,11 @@ public sealed class GobEncoder
                 case BootstrapTypeIds.Complex: writer.WriteComplex((Complex)value!); break;
                 case BootstrapTypeIds.String:  writer.WriteString((string)(value ?? "")); break;
                 case BootstrapTypeIds.Bytes:   writer.WriteBytes((byte[])(value ?? Array.Empty<byte>())); break;
-                case BootstrapTypeIds.Interface: EncodeInterfaceValue(value, writer); break;
+                case BootstrapTypeIds.Interface:
+                    EnterNesting();
+                    EncodeInterfaceValue(value, writer);
+                    _depth--;
+                    break;
             }
             return;
         }
@@ -419,26 +446,34 @@ public sealed class GobEncoder
 
         if (ft is StructType st)
         {
+            EnterNesting();
             var getter = MakeFieldGetter(value);
             EncodeStructPayload(st.Schema, getter, writer);
+            _depth--;
             return;
         }
 
         if (ft is SliceType sl)
         {
+            EnterNesting();
             EncodeSliceElements(sl.Elem, value, writer);
+            _depth--;
             return;
         }
 
         if (ft is ArrayType ar)
         {
+            EnterNesting();
             EncodeArrayElements(ar, value, writer);
+            _depth--;
             return;
         }
 
         if (ft is MapType m)
         {
+            EnterNesting();
             EncodeMapElements(m, value, writer);
+            _depth--;
             return;
         }
 
@@ -630,8 +665,13 @@ public sealed class GobEncoder
             return reserved;
         }
 
-        // Allocate field type IDs first (dependency ordering).
-        var fieldIds = schema.Fields.Select(f => GetOrAllocateTypeId(f.Type)).ToList();
+        // Allocate field type IDs first (dependency ordering). A plain loop: no
+        // enumerator to dispose at every level when a deep chain runs out of stack.
+        EnterNesting();
+        var fieldIds = new int[schema.Fields.Count];
+        for (int i = 0; i < fieldIds.Length; i++)
+            fieldIds[i] = GetOrAllocateTypeId(schema.Fields[i].Type);
+        _depth--;
         _structsInProgress.Remove(schema);
         _reserved.Remove(schema);
 
@@ -661,8 +701,9 @@ public sealed class GobEncoder
     {
         if (_cyclicCollections.TryGetValue(sl, out int cyclic)) return cyclic;
         if (!_collectionsInProgress.Add(sl)) return ReserveCyclic(sl);
-        EnsureStack();
+        EnterNesting();
         int elemId = GetOrAllocateTypeId(sl.Elem);
+        _depth--;
         _collectionsInProgress.Remove(sl);
         return DefineCollection(sl, new CollectionKey("slice", elemId),
             id => new WireType(SliceT: new SliceWireType(new CommonType("", id), elemId)));
@@ -672,8 +713,9 @@ public sealed class GobEncoder
     {
         if (_cyclicCollections.TryGetValue(ar, out int cyclic)) return cyclic;
         if (!_collectionsInProgress.Add(ar)) return ReserveCyclic(ar);
-        EnsureStack();
+        EnterNesting();
         int elemId = GetOrAllocateTypeId(ar.Elem);
+        _depth--;
         _collectionsInProgress.Remove(ar);
         return DefineCollection(ar, new CollectionKey("array", elemId, Len: ar.Length),
             id => new WireType(ArrayT: new ArrayWireType(new CommonType("", id), elemId, ar.Length)));
@@ -683,9 +725,10 @@ public sealed class GobEncoder
     {
         if (_cyclicCollections.TryGetValue(m, out int cyclic)) return cyclic;
         if (!_collectionsInProgress.Add(m)) return ReserveCyclic(m);
-        EnsureStack();
+        EnterNesting();
         int keyId = GetOrAllocateTypeId(m.Key);
         int elemId = GetOrAllocateTypeId(m.Value);
+        _depth--;
         _collectionsInProgress.Remove(m);
         return DefineCollection(m, new CollectionKey("map", elemId, keyId),
             id => new WireType(MapT: new MapWireType(new CommonType("", id), keyId, elemId)));

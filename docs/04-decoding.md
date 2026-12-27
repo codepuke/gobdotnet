@@ -305,7 +305,12 @@ error?.Throw();   // rethrows a decode error on the calling thread
 ```
 
 An exception that escapes a `Thread` ends the process, so catch it inside and rethrow
-it after `Join`. The encoder checks its stack the same way, and the same fix applies.
+it after `Join`. The encoder checks its stack the same way, in values and in the type
+definitions it writes, and the same fix applies. It also enforces the 10,000-level
+limit, counting levels as the decoder does (each interface value, and each struct,
+slice, array or map inside a value, is a level, and so is each struct or collection
+type whose definition is being built), so it never writes a value the decoder refuses
+for its depth.
 
 Exception hierarchy:
 
