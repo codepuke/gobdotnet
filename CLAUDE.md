@@ -18,7 +18,7 @@ Do not skip ahead of the current phase. Each phase depends on the previous one b
 
 Pure C# port of Go's `encoding/gob` binary serialization format. Sister library to `pygob` (Python). Full PRD lives in `PRD.md` — read it before making architectural decisions.
 
-- **Target:** .NET 10, no external runtime dependencies. `[GobStruct]` classes are read and filled by reflection; the source generator supplies schemas only.
+- **Target:** .NET 10, no external runtime dependencies. Trim- and NativeAOT-safe (`IsAotCompatible`, no `UnconditionalSuppressMessage` over user types): the source generator emits each `partial` `[GobStruct]` type's schema, reader and factory, registered by a module initializer in `GobGenerated`; reflection over other `[GobStruct]` types sits behind the `GobDotNet.Reflection.IsEnabled` feature switch (`GobReflection`), off under NativeAOT, and throws when off.
 - **Test runner:** xUnit. `FsCheck.Xunit` for property tests. `Xunit.SkippableFact` for Go cross-validation.
 - **Wire format version:** Go 1.22. New wire types (rare) go in minor versions.
 - **Performance target:** within 2× of Newtonsoft.Json. We do NOT compete with MessagePack-CSharp.
@@ -27,12 +27,13 @@ Pure C# port of Go's `encoding/gob` binary serialization format. Sister library 
 
 ```
 GobDotNet/                       # The library
-GobDotNet.SourceGenerators/      # [GobStruct] → compile-time schema (netstandard2.0)
+GobDotNet.SourceGenerators/      # [GobStruct] → compile-time schema, reader, factory (netstandard2.0)
 GobDotNet.Tests/                 # xUnit, property tests, Go cross-validation
   testdata/                      # .gob + .json sidecars — copied from pygob, evolves here
   go_verify/main.go              # Copied from pygob, evolves here
   generate_testdata.go           # Copied from pygob, evolves here
 GobDotNet.Benchmarks/            # BenchmarkDotNet vs. Newtonsoft.Json
+GobDotNet.AotSmoke/              # NativeAOT/trimmed smoke app; warnings are errors
 PRD.md                           # Design doc — authoritative
 PROGRESS.md                      # Phase tracker — read and update every session
 CLAUDE.md                        # This file
@@ -50,7 +51,7 @@ These are non-negotiable. If a change seems to require violating one, stop and a
 - **`EndOfStreamException` for EOS.** `Decode()` throws; `TryDecode` returns `false`. Never swallow EOS silently.
 - **No external runtime dependencies.** BCL only for the main library. Test and benchmark projects can depend on xUnit, FsCheck, BenchmarkDotNet, Newtonsoft.Json.
 - **No `BinaryReader`/`BinaryWriter`** — they default to little-endian. Use the manual `GobReader`/`GobWriter` built on `Span<byte>`.
-- **Source generator is the primary path** for `[GobStruct]`. Reflection is the documented fallback.
+- **Source generator is the primary path** for `[GobStruct]`. Reflection is the documented fallback, for types that are not `partial` and generic ones. Reach reflection over user types only through `Poco`/`GobSchema.ByReflection` behind `GobReflection.IsEnabled`, with `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]` on the reflection methods; never suppress the trim or AOT analyzers to hide it.
 
 ## Gob wire format landmines
 
@@ -110,7 +111,7 @@ Run `go_verify` tests early and often during encoder work. They catch symmetric 
 
 - **New feature or wire-format behavior:** update `PRD.md` in the same PR. The PRD is the source of truth.
 - **Bug fix in the encoder or decoder:** add a regression test under the appropriate layer AND a `go_verify` test if the bug affects cross-language output.
-- **Changes to the source generator:** run tests with both the generator path and the reflection fallback. The fallback must stay behaviorally equivalent.
+- **Changes to the source generator:** run tests with both the generator path and the reflection fallback. The fallback must stay behaviorally equivalent: same bytes, same conversions, same error messages (`GeneratedAccessorsTests` compares them). Publish and run the AOT smoke app (`GOBDOTNET_AOT_SMOKE=1 dotnet test GobDotNet.slnx --filter AotSmoke`) after changing generated code or the registry.
 - **Public API additions:** think about thread safety. If the new method isn't idempotent under the internal lock, say so in the xmldoc.
 - **Performance work:** run benchmarks before and after. Commit results under `GobDotNet.Benchmarks/results/`.
 - **User-visible change:** add it to `CHANGELOG.md` under an `## Unreleased` heading.

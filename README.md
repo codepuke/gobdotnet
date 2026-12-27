@@ -4,7 +4,7 @@ A pure C# encoder and decoder for Go's [`encoding/gob`](https://pkg.go.dev/encod
 
 A stream Go's encoder writes decodes in C#, and a stream gobdotnet writes decodes in Go, within the limits stated in [Decoding](docs/04-decoding.md#limits) and [Limitations](#limitations). To look inside a gob stream without its types, use [gobspect](https://github.com/codepuke/gobspect) and its `gq` command line tool.
 
-**Targets:** .NET 10, no external runtime dependencies. Encoding and decoding `GobObject` values with explicit schemas does not read properties by reflection; `[GobStruct]` classes are read and filled by reflection (see [Source Generator](#source-generator)).
+**Targets:** .NET 10, no external runtime dependencies. Trim- and NativeAOT-safe for `GobObject` values, explicit schemas and `partial` `[GobStruct]` types, which the source generator reads and creates with no reflection (see [Source Generator](#source-generator)).
 
 ---
 
@@ -338,22 +338,33 @@ var decoded = Gob.Decode<GobObject>(encoded);
 
 The `GobDotNet.SourceGenerators` project is an incremental Roslyn source generator that runs at compile time on any `partial` type decorated with `[GobStruct]`: a `class`, `struct`, `record` or `record struct`, generic or not, nested in other `partial` types or not. The generated part repeats the declaration's own keyword.
 
-**What it generates** for each eligible type: a `GobSchema` derived from property declaration order (reliable, unlike `MetadataToken` ordering from reflection), built on first use, cached, and exposed through `IGobStructGenerated.Schema`. A type that refers to itself (`Node? Next`) or to another type that refers back gets a schema that refers to itself: the schema is made visible to its own type before its fields are filled in, under one lock shared by every generated type.
+**What it generates** for each eligible type: a `GobSchema` derived from property declaration order (reliable, unlike `MetadataToken` ordering from reflection), built on first use, cached, and exposed through `IGobStructGenerated.Schema`; a reader the encoder calls for each property; a factory the decoder calls to create the type; and a `[ModuleInitializer]` that registers them. A type that refers to itself (`Node? Next`) or to another type that refers back gets a schema that refers to itself: the schema is made visible to its own type before its fields are filled in, under one lock shared by every generated type.
 
-`GobSchema.For<T>()` and `GobSchema.For(Type)` return the generated schema when there is one, falling back to reflection only for types that are not `partial`.
+`GobSchema.For<T>()` and `GobSchema.For(Type)` return the generated schema when there is one, and the encoder and decoder use the generated reader and factory, so a `partial` type is never read by reflection. A generic `partial` type gets its schema only, and is read and set by reflection, as a type that is not `partial` is.
 
-The generator supplies schemas only. Reading a `[GobStruct]` value's properties to encode it, and filling a class registered with `Register<T>` to decode into it, go through reflection whether the type is `partial` or not, so those paths are not trim- or NativeAOT-safe. `GobObject` values and dictionaries with an explicit `GobSchema` do not read properties by reflection.
+**Decoding into a generated type.** `Register<T>` takes a class, struct, record or record struct. The factory uses a public parameterless constructor, then sets settable properties and, in an object initializer, `init`-only and `required` ones; otherwise the one public constructor whose parameters all match properties by name and type, as a positional record's do. A missing or nil field leaves its property as the constructor set it. A type neither way applies to gets `GOB005` and cannot be decoded into. The reflection path follows the same rules.
+
+**Trimming and NativeAOT.** Reflection over `[GobStruct]` types the generator does not extend (not `partial`, or generic) sits behind the feature switch `GobDotNet.Reflection.IsEnabled`. NativeAOT turns it off, and a trimmed app turns it off with one line in its project file:
+
+```xml
+<ItemGroup>
+  <RuntimeHostConfigurationOption Include="GobDotNet.Reflection.IsEnabled" Value="false" Trim="true" />
+</ItemGroup>
+```
+
+With it off, encoding such a type throws `GobEncodeException`, and decoding into one `GobDecodeException`, naming the type: declare it `partial`. Nothing is lost silently. Without the line, a trimmed publish warns (IL2026). `partial` types, `GobObject` values, explicit schemas and `GobInterface` values work trimmed and under NativeAOT; `GobDotNet.AotSmoke` round-trips them in both builds.
 
 **Compile-time diagnostics:**
 
 | Code | Severity | Condition |
 |------|----------|-----------|
-| `GOB001` | Warning | `[GobStruct]` type is not `partial`, so the source generator cannot extend it |
+| `GOB001` | Warning | `[GobStruct]` type is not `partial`, so the source generator cannot extend it; reflection, which trimmed and NativeAOT apps turn off, reads it |
 | `GOB002` | Error | Mixed `[GobField(Order = N)]` usage: some properties have `Order`, others don't |
 | `GOB003` | Error | Unsupported property type (e.g., `BigInteger`) |
 | `GOB004` | Error | `[GobStruct]` on an abstract class or interface |
+| `GOB005` | Warning | `[GobStruct]` type can be encoded, not decoded into: no public parameterless constructor, and no single public constructor whose parameters all match its properties |
 
-A type that is not `partial` falls back to reflection and keeps working; `GOB001` is a warning, not an error. Suppress it with `#pragma warning disable GOB001` where that is intended.
+A type that is not `partial` falls back to reflection and keeps working outside trimmed and NativeAOT apps; `GOB001` is a warning, not an error. Suppress it with `#pragma warning disable GOB001` where that is intended.
 
 ---
 
@@ -690,9 +701,10 @@ cd GobDotNet.Tests && go run ./go_verify struct_simple < testdata/struct_simple.
 
 ```
 GobDotNet/                   Library (net10.0, no external deps)
-GobDotNet.SourceGenerators/  [GobStruct] → compile-time schema (netstandard2.0)
+GobDotNet.SourceGenerators/  [GobStruct] → compile-time schema, reader, factory (netstandard2.0)
 GobDotNet.Tests/             xUnit + FsCheck + Go cross-validation
 GobDotNet.Benchmarks/        BenchmarkDotNet vs. Newtonsoft.Json
+GobDotNet.AotSmoke/          NativeAOT and trimmed smoke app (GOBDOTNET_AOT_SMOKE=1 runs it)
 ```
 
 ---

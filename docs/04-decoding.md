@@ -39,8 +39,8 @@ value or to a `GobEncoded`.
 
 ## Decoding into your own classes
 
-`Register<T>` maps a Go struct name to a class, and every value of that struct type
-then decodes to a new `T`:
+`Register<T>` maps a Go struct name to a type (a class, struct, record or record
+struct), and every value of that struct type then decodes to a new `T`:
 
 ```csharp
 var dec = new GobDecoder(stream);
@@ -61,6 +61,23 @@ name, goes through the one codec whose type is the property's (see
 converted, such as a Go `string` for an `int` property, an integer too large for its
 property, or a `GobEncoded` for a `DateTimeOffset` property when no codec produces a
 `DateTimeOffset`, throws `GobDecodeException` naming the property and both types.
+
+The type is created with a public parameterless constructor, then its properties
+set (`init`-only ones too); or, without one, with its one public constructor whose
+parameters all match properties by name and type, as a positional record's do:
+
+```csharp
+dec.Register<Reading>("Reading");
+
+public record Reading(string Sensor, double Value);
+```
+
+A field that is missing or nil leaves its property as the constructor set it, and a
+constructor parameter takes its default value. A type neither way applies to cannot
+be decoded into (the source generator warns `GOB005`). A `partial` `[GobStruct]` type
+is created by its source-generated factory, with no reflection; any other type by
+reflection, which a trimmed or NativeAOT app turns off (see
+[Source generator](06-source-generator.md#what-still-uses-reflection)).
 
 ## End of stream
 

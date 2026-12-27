@@ -223,8 +223,10 @@ public sealed class GobSchema
     public GobSchema(string name, params (string, GobFieldType)[] fields);
 
     /// <summary>Derive a schema from a [GobStruct]-attributed type.
-    /// Uses source generator output if present, else falls back to reflection.</summary>
-    public static GobSchema For<T>() where T : class;
+    /// Uses the source generator's registered schema if present, else reflection,
+    /// which throws GobEncodeException when the GobDotNet.Reflection.IsEnabled
+    /// feature switch is off (NativeAOT, or a trimmed app that sets it).</summary>
+    public static GobSchema For<T>();
     public static GobSchema For(Type t);
 }
 ```
@@ -407,7 +409,7 @@ public partial class Person
 }
 ```
 
-The `partial` modifier enables source generator output. It is optional (reflection derives the schema of a type that is not `partial`) but recommended, since declaration order is then captured at compile time.
+The `partial` modifier enables source generator output. It is optional (reflection derives the schema of a type that is not `partial`, and reads and creates it) but recommended, since declaration order is then captured at compile time and the type needs no reflection, so it works trimmed and under NativeAOT.
 
 Schema inference rules (applied by both the source generator and the reflection fallback):
 
@@ -452,9 +454,17 @@ Mixed usage (some properties with `Order`, some without) is a compile-time error
 
 ### What it generates
 
-For each `partial` type decorated with `[GobStruct]` (a `class`, `struct`, `record` or `record struct`, generic or not, nested in `partial` types of any kind or not), the generator emits one member: a `GobSchema`, built on first use and cached, exposed through `IGobStructGenerated.Schema`. The generated part repeats the declaration's own keyword and type parameters.
+For each `partial` type decorated with `[GobStruct]` (a `class`, `struct`, `record` or `record struct`, generic or not, nested in `partial` types of any kind or not), the generator emits a `GobSchema`, built on first use and cached, exposed through `IGobStructGenerated.Schema`. The generated part repeats the declaration's own keyword and type parameters.
 
-It emits no encoder or decoder. Reading a `[GobStruct]` value's properties to encode it, and filling a registered class to decode into it, use reflection (`Poco.FieldGetter`, `Poco.Populate`) whether or not the type is `partial`, so those paths are not trim- or NativeAOT-safe. `GobObject` values and dictionaries with an explicit `GobSchema` do not read properties by reflection.
+For a non-generic type (with no generic containing type) it also emits:
+
+- `__GobRead(T, int)`: the property at a schema field index, for the encoder.
+- `__GobCreate(GobFieldValues)`: the factory the decoder calls. Construction, on this path and the reflection path alike: a public parameterless constructor (a struct with no public constructor has one), then settable properties set after it and `init`-only and `required` ones in an object initializer; otherwise the one public constructor whose parameters all match wire properties by name (case-insensitive) and type, as a positional record's do. A field missing from the stream, or nil, leaves its property as the constructor set it (an `init`-only property takes a fresh instance's value) and gives a constructor parameter its default. Get-only computed properties are encoded and never set. Each value is converted by `GobGenerated.Value/Struct/List/Array/Dictionary<...>`, which share the reflection path's conversions (`Poco.TryConvertValue`) and its error messages. A type neither construction applies to gets `GOB005` and no factory; decoding into it throws `GobDecodeException`.
+- `__GobRegister()`, called by a `[ModuleInitializer]` (CA2255 suppressed in the generated file) in the type, or for a nested type in its outermost containing type through a chain of methods, since a privately nested type is not reachable at module level. It adds the schema, reader and factory to `GobGenerated`'s registry, keyed by `Type`.
+
+`GobGenerated` and `GobFieldValues` are public and `[EditorBrowsable(Never)]`, for generated code only. `GobSchema.For`, the encoder (top level, fields, interface values, collections) and the decoder (`Register<T>`, nested structs) consult the registry first. On a miss the registry runs the type's module initializer once (`RuntimeHelpers.RunModuleConstructor`), for an assembly that has run no code yet.
+
+Only `[GobStruct]` types not in the registry, that is not `partial` or generic, are read and created by reflection (`Poco`, `GobSchema.ByReflection`). Those methods carry `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]` and are reached only through `GobReflection.IsEnabled`, the feature switch `GobDotNet.Reflection.IsEnabled` (`[FeatureSwitchDefinition]`, `[FeatureGuard]` for both attributes). It is false when `RuntimeFeature.IsDynamicCodeSupported` is false (NativeAOT), and a trimmed app turns it off with `<RuntimeHostConfigurationOption Include="GobDotNet.Reflection.IsEnabled" Value="false" Trim="true" />`. When it is off, such a type throws `GobEncodeException` or `GobDecodeException` naming it and saying to declare it `partial`. No `UnconditionalSuppressMessage` hides reflection over user types. `GobDotNet.AotSmoke` (`PublishAot`, `TreatWarningsAsErrors`) round-trips the supported shapes; `AotSmokeTests` publishes it NativeAOT and trimmed when `GOBDOTNET_AOT_SMOKE=1`.
 
 Example input:
 
@@ -499,6 +509,25 @@ partial class Point : IGobStructGenerated
     }
 
     static GobSchema IGobStructGenerated.Schema => __GobSchema;
+
+    private static object? __GobRead(Point __o, int __i) => __i switch
+    {
+        0 => __o.X,
+        1 => __o.Y,
+        _ => null,
+    };
+
+    private static Point __GobCreate(GobFieldValues __f)
+    {
+        var __o = new Point();
+        if (__f.Has(0)) __o.X = __f.Get<long>(0, GobGenerated.Value<long>);
+        if (__f.Has(1)) __o.Y = __f.Get<long>(1, GobGenerated.Value<long>);
+        return __o;
+    }
+
+    [ModuleInitializer]
+    internal static void __GobRegister() =>
+        GobGenerated.Register<Point>(static () => __GobSchema, __GobRead, __GobCreate, new string[] { "X", "Y" });
 }
 ```
 
@@ -517,16 +546,17 @@ threads building two mutually recursive types cannot deadlock. A property of a
 - Target .NET Standard 2.0 (required for Roslyn source generators).
 - Use incremental source generator API (`IIncrementalGenerator`), not the legacy `ISourceGenerator`, for build performance.
 - Emit diagnostics:
-  - `GOB001` (warning) — `[GobStruct]` type is not `partial`; reflection derives its schema.
+  - `GOB001` (warning) — `[GobStruct]` type is not `partial`; reflection, which trimmed and NativeAOT apps disable, derives its schema and reads it.
   - `GOB002` — Mixed `[GobField(Order = N)]` usage (some set, some not).
   - `GOB003` — Unsupported property type (e.g., `BigInteger`, `IntPtr`).
   - `GOB004` — `[GobStruct]` on abstract class or interface.
+  - `GOB005` (warning) — `[GobStruct]` type can be encoded, not decoded into: no public parameterless constructor, and no single public constructor whose parameters all match its properties by name and type.
 - Skip properties with `[GobField(Ignore = true)]`.
-- Include a `GobDotNet.IGobStructGenerated` interface (`static abstract GobSchema Schema { get; }`) in the runtime library that generated types implement. `GobSchema.For<T>()` and `GobSchema.For(Type)` return the generated schema first, falling back to reflection only if absent.
+- Include a `GobDotNet.IGobStructGenerated` interface (`static abstract GobSchema Schema { get; }`) in the runtime library that generated types implement. `GobSchema.For<T>()` and `GobSchema.For(Type)` return the registered schema first, then (for a generic `partial` type) the generated `__GobSchema` property by reflection, then a schema derived by reflection.
 
 ### User-facing effects
 
-- Types not marked `partial` get a `GOB001` warning and a schema derived by reflection, with no behavioral difference.
+- Types not marked `partial` get a `GOB001` warning and are read and created by reflection, with no behavioral difference, except that trimmed and NativeAOT apps turn reflection off and such a type then throws.
 - Build-time validation catches common mistakes before runtime.
 
 ---
@@ -618,7 +648,8 @@ public sealed class GobDecoder
 
     /// <summary>
     /// Decode and attempt to cast/map to T.
-    /// Registered [GobStruct] types are populated via generator output or reflection.
+    /// Registered [GobStruct] types are created by their generated factory, or by
+    /// reflection (off in trimmed and NativeAOT apps).
     /// Throws EndOfStreamException at end of stream.
     /// Throws InvalidCastException if decoded type doesn't match T.
     /// </summary>
@@ -638,9 +669,11 @@ public sealed class GobDecoder
     /// they fit, double to float, Duration nanoseconds to TimeSpan, slices to arrays and
     /// lists, maps to dictionaries, a GobObject to a class); one that cannot be is a
     /// GobDecodeException naming the property and both types. Fields the class lacks are
-    /// skipped, as in Go.
+    /// skipped, as in Go. T is any class, struct, record or record struct with a public
+    /// parameterless constructor, or one public constructor whose parameters all match
+    /// its properties (see Source Generator).
     /// </summary>
-    public void Register<T>(string goTypeName) where T : class, new();
+    public void Register<T>(string goTypeName);
 
     /// <summary>Register a codec for a GobEncoder/BinaryMarshaler/TextMarshaler type.</summary>
     public void RegisterCodec<T>(string typeName, IGobCodec<T> codec);
@@ -1129,8 +1162,8 @@ When encoding slice/array/map wire types, `CommonType.Name` is empty (zero value
 
 - Implement `Gob.Encode<T>` / `Gob.Decode<T>` as thin wrappers over `GobEncoder` / `GobDecoder` with `MemoryStream`.
 - Implement `GobSchema.For<T>()`:
-  1. Check for `IGobStructGenerated` interface (generator output).
-  2. Fall back to reflection if absent.
+  1. Check the `GobGenerated` registry (generator output, registered by module initializers).
+  2. Fall back to reflection if absent, behind the `GobDotNet.Reflection.IsEnabled` switch.
 - Implement type registration for decoder.
 - Implement source generator in separate `GobDotNet.SourceGenerators` project.
 
@@ -1354,7 +1387,7 @@ Run the Go cross-validation tests frequently, not just at the end. They catch su
 
 ### Source Generator for `[GobStruct]`
 
-Primary path for schema derivation. Reflection is the fallback for non-partial classes and for types loaded at runtime. See [Source Generator](#source-generator).
+Primary path for schema derivation, reading and creation. Reflection is the fallback for non-partial and generic classes, off in trimmed and NativeAOT apps. See [Source Generator](#source-generator).
 
 ### Stream Ownership
 
@@ -1516,7 +1549,6 @@ Documented limitations (equivalent to those in the Python port plus C#-specific 
 
 ## Out of Scope (For Now)
 
-- Trim and NativeAOT safety for `[GobStruct]` classes: their properties are read and set by reflection, source generator or not. Use `GobObject` and explicit schemas there.
 - Async streaming API (`EncodeAsync`, `DecodeAsync`).
 - Go interface types other than `interface{}` (typed interfaces).
 - `chan`, `func`, pointer types (not encoded by gob).
@@ -1553,7 +1585,7 @@ The implementation is complete when:
 5. Thread-safety stress tests pass under 100-thread concurrent load.
 6. Codec tests pass for `TimeCodec` and `GuidCodec` (including compatibility tests with `google/uuid`, `gofrs/uuid`, and `satori/go.uuid`).
 7. All error-path tests pass (truncated streams, type mismatches, missing registrations, `BigInteger` rejection, EOS via `EndOfStreamException`).
-8. Source generator emits correct schemas for all canonical `[GobStruct]` shapes; all diagnostics (`GOB001`–`GOB004`) fire at the right times.
+8. Source generator emits correct schemas, readers and factories for all canonical `[GobStruct]` shapes; all diagnostics (`GOB001`–`GOB005`) fire at the right times.
 9. Benchmarks run and complete within 2× of Newtonsoft.Json baseline across all scenarios.
 10. Zero external runtime dependencies.
-11. Build with `<Nullable>enable</Nullable>` and `<IsAotCompatible>true</IsAotCompatible>` with no warnings.
+11. Build with `<Nullable>enable</Nullable>` and `<IsAotCompatible>true</IsAotCompatible>` with no warnings and no `UnconditionalSuppressMessage` over reflection on user types; `GobDotNet.AotSmoke` publishes NativeAOT and trimmed with no warnings and passes.

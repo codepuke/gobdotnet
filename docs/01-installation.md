@@ -38,9 +38,10 @@ The paths are relative to the `.csproj`; adjust them if the checkout lives elsew
 To upgrade, check out a newer tag and rebuild. Release notes are in `CHANGELOG.md`.
 
 The second reference is optional but recommended. Without it, `[GobStruct]` types
-still work, their schemas derived by reflection; with it, schemas are built at compile
-time from declaration order, and mistakes such as a mixed `[GobField(Order)]` are
-build errors. See [Source generator](06-source-generator.md).
+still work, read and created by reflection, except in a trimmed or NativeAOT app;
+with it, `partial` types get schemas built at compile time from declaration order
+and code that reads and creates them with no reflection, and mistakes such as a
+mixed `[GobField(Order)]` are build errors. See [Source generator](06-source-generator.md).
 
 The library itself takes **no external runtime dependencies**: the BCL only.
 

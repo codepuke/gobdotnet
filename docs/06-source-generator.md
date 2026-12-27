@@ -6,22 +6,32 @@ title: Source Generator
 
 `GobDotNet.SourceGenerators` is an incremental Roslyn generator that runs at compile
 time on every `partial` type decorated with `[GobStruct]`. It builds the type's
-schema from its declaration and checks it as you build; reflection is the fallback
-for types that are not `partial`.
+schema from its declaration, and code that reads and creates the type, and checks
+both as you build. A generated type needs no reflection, so it works in a trimmed or
+NativeAOT app; reflection is the fallback for types that are not `partial`.
 
 :::examples source-generator
 
 ## What it generates
 
-For each eligible type, one member: a `GobSchema`, derived from **property
-declaration order**, built on first use and cached, and exposed through
-`IGobStructGenerated.Schema`. Declaration order is the reliable ordering: reflection
-has to infer order from `MetadataToken`, which happens to match source order on
-current .NET runtimes but is not ECMA-guaranteed.
+For each eligible type:
+
+- a `GobSchema`, derived from **property declaration order**, built on first use and
+  cached, and exposed through `IGobStructGenerated.Schema`. Declaration order is the
+  reliable ordering: reflection has to infer order from `MetadataToken`, which
+  happens to match source order on current .NET runtimes but is not ECMA-guaranteed;
+- a reader, which the encoder calls for each property's value;
+- a factory, which the decoder calls to create the type from decoded fields (see
+  [Decoding into a generated type](#decoding-into-a-generated-type));
+- a `[ModuleInitializer]` that registers all three with the library when the
+  assembly loads. A nested type registers through its containing types, so a type
+  nested privately works too.
 
 `GobSchema.For<T>()` and `GobSchema.For(Type)` return the generated schema when there
-is one, and the encoder uses them, so a `partial` type's schema always comes from the
-generator. Reflection derives the schema only for a type that is not `partial`.
+is one, and the encoder and decoder use the generated reader and factory, so a
+`partial` type is never read by reflection. A generic `partial` type gets its schema
+only: one module initializer cannot register every instantiation, so its properties
+are read and set by reflection, as a type that is not `partial` is.
 
 A type may refer to itself, directly (`Node? Next`) or through other types, as Go's
 `type Node struct { Val int; Next *Node }` does. The generated schema is created and
@@ -35,14 +45,53 @@ interface slot it goes out under its schema's name unless the encoder has a
 `Register("main.Point", schema)` for it. See
 [Encoding](03-encoding.md#interface-fields).
 
+## Decoding into a generated type
+
+`Register<T>` takes any `[GobStruct]` type: a class, struct, record or record struct.
+The factory creates it the first way that applies, as the reflection path does:
+
+1. With a public parameterless constructor (a struct that declares no constructor
+   has one), then setting each property whose field was decoded: settable ones after
+   construction, `init`-only and `required` ones in an object initializer.
+2. Otherwise with its one public constructor whose parameters each match a property
+   by name (case ignored) and type, as a positional record's do:
+   `record Point(long X, long Y)`. Properties the constructor does not take are then
+   set as in 1.
+
+A field the Go struct lacks, or a nil value, leaves its property as the constructor
+set it (an `init`-only property keeps its initializer's value), and a constructor
+parameter takes its default value. A get-only computed property is encoded and
+never set. A type neither way applies to, such as a class whose only constructor
+takes a parameter no property matches, gets warning `GOB005`: it can be encoded, but
+decoding into it throws `GobDecodeException`.
+
 ## What still uses reflection
 
-The generator supplies schemas only. Reading a `[GobStruct]` value's properties to
-encode it, and creating and filling a class registered with `Register<T>` to decode
-into it, both go through reflection, `partial` or not. So those paths are not safe
-to trim or to publish with NativeAOT. Decoding to `GobObject`, and encoding a
-`GobObject` or a dictionary with an explicit `GobSchema`, do not read properties by
-reflection; use them in a trimmed or NativeAOT app.
+Only `[GobStruct]` types the generator does not extend: those that are not
+`partial`, and generic ones. Their properties are read and set by reflection, which
+trimming can break and NativeAOT cannot do. So the reflection path sits behind a
+feature switch, `GobDotNet.Reflection.IsEnabled`:
+
+- **NativeAOT** turns it off. Encoding such a type throws `GobEncodeException`, and
+  decoding into one `GobDecodeException`, naming the type: declare it `partial` so
+  the source generator emits its accessors. Nothing is lost silently.
+- **A trimmed app** turns it off with one line in its project file, and the trimmer
+  then removes the reflection path, with the same exceptions:
+
+  ```xml
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="GobDotNet.Reflection.IsEnabled" Value="false" Trim="true" />
+  </ItemGroup>
+  ```
+
+  Without the line, publishing warns (IL2026) where the library reaches the
+  reflection path.
+- **Any other app** has it on, and a type that is not `partial` keeps working.
+
+What works trimmed and under NativeAOT: non-generic `partial` `[GobStruct]` types,
+`GobObject` values, dictionaries with an explicit `GobSchema`, `GobInterface` values,
+and everything else that does not name a `[GobStruct]` type. The repository's
+`GobDotNet.AotSmoke` app round-trips these in a NativeAOT build and a trimmed one.
 
 ## Which types it extends
 
@@ -79,15 +128,19 @@ Reference the generator project as an analyzer; see [Installation](01-installati
 
 | Code | Severity | Condition |
 |---|---|---|
-| `GOB001` | Warning | `[GobStruct]` type is not `partial`, so the generator cannot extend it |
+| `GOB001` | Warning | `[GobStruct]` type is not `partial`, so the generator cannot extend it, and it falls back to reflection, which trimmed and NativeAOT apps turn off |
 | `GOB002` | Error | Mixed `[GobField(Order = N)]` usage: some properties set `Order`, others do not |
 | `GOB003` | Error | Unsupported property type (for example `BigInteger`) |
 | `GOB004` | Error | `[GobStruct]` on an abstract class or an interface |
+| `GOB005` | Warning | `[GobStruct]` type can be encoded, not decoded into: no public parameterless constructor, and no single public constructor whose parameters all match its properties |
 
 `GOB001` is a warning, not an error: a type that is not `partial` falls back to
-reflection and keeps working. Suppress it with `#pragma warning disable GOB001` where
-that is what you want. The generator and reflection paths are held to behavioural
-equivalence by the test suite.
+reflection and keeps working, except in a trimmed or NativeAOT app (see
+[What still uses reflection](#what-still-uses-reflection)). Suppress it with
+`#pragma warning disable GOB001` where that is what you want. `GOB005` is a warning
+because encoding such a type still works. The generator and reflection paths are
+held to behavioural equivalence by the test suite: the same bytes, the same
+conversions and the same error messages.
 
 `GOB003` is deliberately fatal. `BigInteger` has no gob wire representation, and the
 library fails loud rather than truncating your data.

@@ -14,7 +14,7 @@ public sealed class GobStructGenerator : IIncrementalGenerator
 {
     private static readonly DiagnosticDescriptor GOB001 = new(
         "GOB001", "Missing partial modifier",
-        "[GobStruct] class '{0}' should be declared partial to enable source generator support; falling back to reflection",
+        "[GobStruct] class '{0}' should be declared partial to enable source generator support; falling back to reflection, which trimmed and NativeAOT apps disable",
         "GobDotNet", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor GOB002 = new(

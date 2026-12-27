@@ -27,9 +27,10 @@ gobdotnet has two sister ports:
 - [pygob](https://github.com/codepuke/pygob) for Python.
 - [gobts](https://github.com/codepuke/gobts) for TypeScript and JavaScript.
 
-**Targets:** .NET 10, no external runtime dependencies. Encoding and decoding
-`GobObject` values with explicit schemas does not read properties by reflection;
-`[GobStruct]` classes are read and filled by reflection (see [Source generator](06-source-generator.md#what-still-uses-reflection)).
+**Targets:** .NET 10, no external runtime dependencies. Trim- and NativeAOT-safe for
+`GobObject` values, explicit schemas and `partial` `[GobStruct]` types, which the
+source generator reads and creates with no reflection (see
+[Source generator](06-source-generator.md#what-still-uses-reflection)).
 
 ## At a glance
 
