@@ -754,9 +754,11 @@ func main() {
 		})
 
 	// --- A nil interface map key ---
-	// Written with the nil entry first: its key is a zero name length, and its
-	// value 1 is the byte 2, just before the "a" entry's concrete type name.
-	genOrdered(dir, "map_nil_key", containing("\x00\x02\x06string"),
+	// Written with the nil entry first: after the count (2), its key is a zero
+	// name length, and its value 1 is the byte 2, just before the "a" entry's
+	// concrete type name. (The count's own byte 2 after the singleton 0 must not
+	// match too, or the other order passes.)
+	genOrdered(dir, "map_nil_key", containing("\x02\x00\x02\x06string"),
 		func(e *gob.Encoder) { must(e.Encode(map[any]int{nil: 1, "a": 2})) },
 		M{
 			"type":      "map",
