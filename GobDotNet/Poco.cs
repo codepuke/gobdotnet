@@ -227,6 +227,12 @@ internal static class Poco
         why = null;
         if (value is null)
             return !target.IsValueType || Nullable.GetUnderlyingType(target) != null;
+        // Go's []byte into a byte list: a list of its own, which may grow.
+        if (value is byte[] bytes && (target == typeof(List<byte>) || target == typeof(IList<byte>)))
+        {
+            result = new List<byte>(bytes);
+            return true;
+        }
         if (target.IsInstanceOfType(value))
         {
             result = value;

@@ -145,7 +145,7 @@ GobFieldType.Bool
 GobFieldType.Int        // signed: long, int, short, sbyte
 GobFieldType.UInt       // unsigned: ulong, uint, ushort, byte
 GobFieldType.Float      // double, float
-GobFieldType.Bytes      // byte[]
+GobFieldType.Bytes      // byte[], List<byte>
 GobFieldType.String
 GobFieldType.Complex    // System.Numerics.Complex
 GobFieldType.Interface  // object?

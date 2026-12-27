@@ -740,6 +740,9 @@ internal static class GobFieldTypeHelper
         {
             var def = t.GetGenericTypeDefinition();
             var args = t.GetGenericArguments();
+            // Go's []uint8 is []byte, which always travels as the bytes type.
+            if ((def == typeof(List<>) || def == typeof(IList<>)) && args[0] == typeof(byte))
+                return GobFieldType.Bytes;
             if (def == typeof(List<>) || def == typeof(IList<>))
                 return GobFieldType.SliceOf(FromCSharpType(args[0], derived));
             if (def == typeof(Dictionary<,>))

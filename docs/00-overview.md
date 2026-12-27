@@ -75,7 +75,7 @@ re-encodes to what Go sent.
 | `float32` | `float` | |
 | `complex128` | `System.Numerics.Complex` | |
 | `string` | `string` | |
-| `[]byte` | `byte[]` | |
+| `[]byte` | `byte[]`, `List<byte>` | `List<byte>` and `IList<byte>` properties are the bytes type too (Go's `[]uint8` is `[]byte`); a decoded `[]byte` goes into one as a new list |
 | `[]T` | `List<T>` or `T[]` | Decodes as `List<object?>`; any `IEnumerable<T>` encodes |
 | `[N]T` | `object?[]` of length N; encode via `GobFieldType.ArrayOf` | Exactly N elements. An absent field (Go omits only a nil `*[N]T`) decodes to null, like an absent struct field. A decoded struct re-encodes its arrays as arrays; a top-level one needs `Encode(arr, GobFieldType.ArrayOf(...))`. A C# array property derives as a slice |
 | `map[K]V` | `Dictionary<K, V>` | Decodes as `Dictionary<object, object?>`. A nil Go map (or nil `*map`) and an empty one both decode to an empty map, and re-encode as an empty map, so Go reads a non-nil map back. Set the field to null to send Go a nil map |

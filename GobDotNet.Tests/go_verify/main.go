@@ -216,6 +216,12 @@ type HasMap struct {
 	X int
 }
 
+// HasBytes has a []byte field (must match generate_testdata.go).
+type HasBytes struct {
+	B []byte
+	N int
+}
+
 // PointMap's key and value are one Go type, which must reach the field through
 // one wire type ID: Go refuses a map whose key and value types are two IDs.
 type PointMap struct {
@@ -699,6 +705,28 @@ func run(testName string, data []byte) {
 			return
 		}
 		writeOK(map[string]any{"M": v.M, "MNil": v.M == nil, "N": v.N, "NNil": v.N == nil, "X": v.X})
+
+	// A stream of HasBytes, each B reported as a list of numbers.
+	case "has_bytes":
+		dec := gob.NewDecoder(bytes.NewReader(data))
+		var out []any
+		for {
+			var v HasBytes
+			err := dec.Decode(&v)
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				writeErr(fmt.Sprintf("decode value %d: %v", len(out), err))
+				return
+			}
+			b := make([]int, len(v.B))
+			for i, x := range v.B {
+				b[i] = int(x)
+			}
+			out = append(out, map[string]any{"B": b, "N": v.N})
+		}
+		writeOK(out)
 
 	case "point_map":
 		v, err := decode[PointMap](data)

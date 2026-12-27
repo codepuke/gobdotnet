@@ -85,7 +85,8 @@ public static class GobGenerated
     public static T Value<T>(object? value, GobFieldValues context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (value is T typed) return typed;
+        // A byte[] is an IList<byte>, but a byte list property gets a list of its own.
+        if (value is T typed && !(value is byte[] && typeof(T) == typeof(IList<byte>))) return typed;
         if (Poco.TryConvertValue(value, typeof(T), context.Codecs, out var result, out string? why) == true)
             return (T)result!;
         throw new ConversionFailedException(why);

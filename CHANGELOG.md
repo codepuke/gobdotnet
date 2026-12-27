@@ -12,6 +12,12 @@ collection types that contain themselves. Install it the same way, at tag
 
 ### Breaking changes
 
+- **A `List<byte>` or `IList<byte>` property is Go's `[]byte`**, on both paths
+  and at any position (a property, an element, a map value), not a `[]uint`,
+  which no Go program means by a byte list: Go refused it ("wrong type
+  ([]uint8)"). It encodes as a copy, and a decoded `[]byte`, an absent one
+  included, goes into such a property as a new `List<byte>`, where it threw.
+
 - **Inherited properties are wire fields on the source-generated path too**,
   base-most class first. Adding `partial` to a `[GobStruct]` class used to drop
   its base classes' properties from the wire with no diagnostic, while

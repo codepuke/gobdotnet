@@ -233,6 +233,12 @@ type HasMap struct {
 	X int
 }
 
+// HasBytes has a []byte field, which Go omits when empty.
+type HasBytes struct {
+	B []byte
+	N int
+}
+
 // registerSameName registers the same-named types for interfaces under their
 // package-qualified names.
 func registerSameName() {
@@ -879,6 +885,10 @@ func main() {
 		},
 	})
 
+	// A []byte field, then the same type with it empty, which Go omits.
+	genFresh(dir, "bytes_field", nil, M{"type": "multi",
+		"value": []any{M{"gob_type": "HasBytes", "B": []int{1, 2, 3}, "N": 1}, M{"gob_type": "HasBytes", "B": []int{}, "N": 2}}})
+
 	// An empty map field, which Go sends (count 0), beside a nil one, which it
 	// omits.
 	genFresh(dir, "map_empty_field", nil, M{"type": "struct",
@@ -1006,6 +1016,9 @@ func encodeFresh(name string, e *gob.Encoder) {
 		must(e.Encode(ValArray{B: 7}))
 	case "array_field":
 		must(e.Encode(ValArray{A: [3]int{1, 2, 3}, B: 7}))
+	case "bytes_field":
+		must(e.Encode(HasBytes{B: []byte{1, 2, 3}, N: 1}))
+		must(e.Encode(HasBytes{N: 2}))
 	case "map_empty_field":
 		must(e.Encode(HasMap{M: map[string]int{}, X: 1}))
 	case "samename_pair":

@@ -1,0 +1,19 @@
+{
+  "type": "multi",
+  "value": [
+    {
+      "B": [
+        1,
+        2,
+        3
+      ],
+      "N": 1,
+      "gob_type": "HasBytes"
+    },
+    {
+      "B": [],
+      "N": 2,
+      "gob_type": "HasBytes"
+    }
+  ]
+}

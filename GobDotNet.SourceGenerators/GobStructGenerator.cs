@@ -317,7 +317,7 @@ public sealed class GobStructGenerator : IIncrementalGenerator
     {
         const string helpers = "global::GobDotNet.GobGenerated";
         string name = type.ToDisplayString(TypeFormat);
-        if (type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte, Rank: 1 })
+        if (type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte, Rank: 1 } || IsByteList(type))
             return $"{helpers}.Value<{name}>";
         if (type is IArrayTypeSymbol array)
             return $"static (v, c) => {helpers}.Array<{array.ElementType.ToDisplayString(TypeFormat)}>(v, c, {Converter(array.ElementType)})";
@@ -334,6 +334,13 @@ public sealed class GobStructGenerator : IIncrementalGenerator
             return $"{helpers}.Struct<{name}>";
         return $"{helpers}.Value<{name}>";
     }
+
+    /// <summary>Whether the type is <c>List&lt;byte&gt;</c> or <c>IList&lt;byte&gt;</c>, Go's <c>[]byte</c>.</summary>
+    private static bool IsByteList(ITypeSymbol type) =>
+        type is INamedTypeSymbol { TypeArguments.Length: 1 } named
+        && named.Name is "List" or "IList"
+        && named.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic"
+        && named.TypeArguments[0].SpecialType == SpecialType.System_Byte;
 
     private static string Escape(string name) =>
         SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
@@ -717,8 +724,9 @@ public sealed class GobStructGenerator : IIncrementalGenerator
         };
         if (fieldTypeExpr.Length > 0) return true;
 
-        // byte[] (byte[]? too) is gob's []byte, not a slice of uint.
-        if (type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte, Rank: 1 })
+        // byte[] (byte[]? too) is gob's []byte, not a slice of uint, and so is a byte list:
+        // in Go, []uint8 is []byte.
+        if (type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte, Rank: 1 } || IsByteList(type))
         {
             fieldTypeExpr = "global::GobDotNet.GobFieldType.Bytes";
             return true;
