@@ -18,10 +18,12 @@ public sealed class GobEncoder
     // definitions being built.
     private readonly Dictionary<GobSchema, int> _schemaRegistry = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<GobSchema> _structsInProgress = new(ReferenceEqualityComparer.Instance);
-    // Each schema seen, mapped to its representative, and the representatives by name
-    // and field count. Weak keys, so a schema built for one call does not stay alive.
-    private readonly ConditionalWeakTable<GobSchema, GobSchema> _representativeOf = new();
+    // Each schema seen, mapped to its representative: a cache, emptied when it grows
+    // past MaxRepresentativeCache, so schemas built for one call each do not pile up.
+    // And the representatives, by name and field count.
+    private readonly Dictionary<GobSchema, GobSchema> _representativeOf = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<(string Name, int Count), List<GobSchema>> _representatives = new();
+    private const int MaxRepresentativeCache = 4096;
     private readonly Dictionary<CollectionKey, int> _collectionRegistry = new();
     // Collection descriptors that contain themselves, by reference, and the collections
     // whose element types are being resolved (see EnsureSliceTypeDef).
@@ -280,18 +282,17 @@ public sealed class GobEncoder
             return;
         }
 
-        // [GobStruct] type: source-generated, or read by reflection.
-        if (GobGenerated.IsGobStruct(type))
-        {
-            EncodeStructValue(GobSchema.For(type), value);
-            return;
-        }
-
-        // Anything else by the Go type its C# type maps to, as a field of that type
-        // would be: a scalar, TimeSpan (a time.Duration), a codec type, a collection.
+        // By the Go type its C# type maps to, as a field of that type would be: a
+        // scalar, TimeSpan (a time.Duration), a codec type, a collection, or a
+        // [GobStruct] type (source-generated, or read by reflection).
         GobFieldType? ft = null;
         try { ft = GobFieldTypeHelper.FromCSharpType(type); }
         catch (GobEncodeException ex) when (!GobReflection.IsDisabledError(ex)) { }
+        if (ft is StructType st)
+        {
+            EncodeStructValue(st.Schema, value);
+            return;
+        }
         if (ft is null or PrimitiveType { BootstrapId: BootstrapTypeIds.Interface })
             throw new GobEncodeException(
                 $"Cannot encode a {Poco.Describe(type)} as a top-level gob value: gobdotnet maps no Go type to it. " +
@@ -774,7 +775,9 @@ public sealed class GobEncoder
     /// type. Nor does a schema object, since two can describe one Go type (one built per
     /// call, a decoded schema beside a hand-built one), and Go refuses a field that
     /// reaches one Go type through two type IDs. One type ID for two Go types with one
-    /// definition is fine: Go matches struct fields by name.
+    /// definition is fine: Go matches struct fields by name. (A reference-keyed cache,
+    /// not a ConditionalWeakTable: its dependent handles made a one-shot Gob.Encode of a
+    /// struct twice as slow.)
     /// </summary>
     private GobSchema Representative(GobSchema schema)
     {
@@ -788,7 +791,8 @@ public sealed class GobEncoder
             representative = schema;
             candidates.Add(schema);
         }
-        _representativeOf.AddOrUpdate(schema, representative);
+        if (_representativeOf.Count >= MaxRepresentativeCache) _representativeOf.Clear();
+        _representativeOf[schema] = representative;
         return representative;
     }
 
