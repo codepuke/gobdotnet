@@ -725,6 +725,13 @@ public sealed class GobEncoder
             type = GobFieldType.StructOf(schema);
         }
 
+        // An empty name on the wire is a nil interface: an unnamed struct (a
+        // [GobStruct("")] type, or one Go sent unnamed as a map key or value) has none.
+        if (goName.Length == 0)
+            throw new GobEncodeException(
+                "A struct whose schema has no name cannot go into an interface: Go finds an interface's concrete " +
+                "type by name, and an empty one is a nil interface. Name it with GobEncoder.Register(goName, schema), " +
+                $"or wrap the value in a {nameof(GobInterface)}, which names its type.");
         writer.WriteString(goName);
 
         var savedTarget = _defTarget;

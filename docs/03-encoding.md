@@ -137,6 +137,11 @@ sends, in order:
 2. the name given to `Register` for a schema with the same definition;
 3. the schema's own name, `"Point"`.
 
+A struct whose schema has no name (a `[GobStruct("")]` class, or a struct type Go
+sent unnamed, as a map key or value) has none of these unless it is registered or
+carries a `GoName`, and an empty name on the wire is a nil interface, so it throws
+`GobEncodeException`. Register a name for it, or wrap it in a `GobInterface`.
+
 Nothing is registered automatically, `[GobStruct]` classes included. Unregistered,
 a struct goes out under its bare name, and a Go reader that registered `Point{}`
 refuses it with "name not registered for interface: \"Point\"". Either register

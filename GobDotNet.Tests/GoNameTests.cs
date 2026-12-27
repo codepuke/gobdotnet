@@ -136,3 +136,53 @@ public class GoNameTests
         throw new InvalidOperationException("pattern not found");
     }
 }
+
+/// <summary>
+/// A struct with no name in an interface slot: Go finds an interface's concrete type by
+/// its name, and an empty name on the wire is a nil interface, so the encoder refuses
+/// rather than write a corrupt stream. A registered name, a carried one or a
+/// <see cref="GobInterface"/> names it.
+/// </summary>
+public partial class UnnamedStructInInterfaceTests
+{
+    private static readonly GobSchema Anon = new("", ("X", GobFieldType.Int));
+    private static readonly GobSchema BoxY = new("BoxY", ("V", GobFieldType.Interface), ("Y", GobFieldType.Int));
+
+    private static GobObject AnonValue() => new("", Anon, [new("X", 5L)]);
+
+    [Fact]
+    public void UnnamedGobObject_InAnInterface_IsRejected()
+    {
+        var error = Assert.Throws<GobEncodeException>(() =>
+            Gob.Encode(new Dictionary<string, object?> { ["V"] = AnonValue(), ["Y"] = 9L }, BoxY));
+        Assert.Contains("BoxY.V", error.Message);
+        Assert.Contains(nameof(GobInterface), error.Message);
+        Assert.Contains("Register", error.Message);
+    }
+
+    [Fact]
+    public void UnnamedGobStructInstance_InAnInterface_IsRejected()
+    {
+        Assert.Throws<GobEncodeException>(() =>
+            Gob.Encode(new Dictionary<string, object?> { ["V"] = new AnonClass { X = 1 } }, BoxY));
+    }
+
+    [Fact]
+    public void UnnamedStruct_WithAName_GoesIn()
+    {
+        var stream = new MemoryStream();
+        var enc = new GobEncoder(stream);
+        enc.Register("main.Anon", Anon);
+        enc.Encode(new Dictionary<string, object?> { ["V"] = AnonValue(), ["Y"] = 9L }, BoxY);
+        enc.Encode(new Dictionary<string, object?>
+            { ["V"] = new GobInterface("main.Other", GobFieldType.StructOf(Anon), AnonValue()), ["Y"] = 9L }, BoxY);
+
+        stream.Position = 0;
+        var dec = new GobDecoder(stream);
+        Assert.Equal("main.Anon", Assert.IsType<GobObject>(dec.Decode<GobObject>()["V"]).GoName);
+        Assert.Equal("main.Other", Assert.IsType<GobObject>(dec.Decode<GobObject>()["V"]).GoName);
+    }
+
+    [GobStruct("")]
+    public partial class AnonClass { public long X { get; set; } }
+}

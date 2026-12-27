@@ -155,6 +155,10 @@ collection types that contain themselves. Install it the same way, at tag
   `GobEncodeException`. The encoder also enforces its decoder's 10,000-level
   limit, counting levels as the decoder does, so it no longer writes values
   its own decoder refuses on a thread with a large stack.
+- An unnamed struct in an interface slot (a `[GobStruct("")]` class, or a
+  struct type Go sent unnamed) was written with an empty name, which is a nil
+  interface, followed by its value: a corrupt stream. It now throws
+  `GobEncodeException` pointing at `Register` and `GobInterface`.
 - **An `Encode` call that throws now writes nothing and changes nothing.** A
   value that failed inside an interface left the types whose definitions sat
   in the discarded interface buffer marked as sent, so every later value of
