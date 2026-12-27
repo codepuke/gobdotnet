@@ -83,7 +83,7 @@ re-encodes to what Go sent.
 | `interface{}` | `object?` | Concrete value embedded; structs become `GobObject`. With `WrapInterfaces`, every value is a `GobInterface` keeping its Go name |
 | `time.Time` | `DateTimeOffset` | Requires `DefaultCodecs.All` |
 | `uuid.UUID` | `Guid` | Requires `DefaultCodecs.All` |
-| `time.Duration` | `TimeSpan` via `GobFieldType.Duration` | 100 ns tick precision |
+| `time.Duration` | `TimeSpan` via `GobFieldType.Duration` | 100 ns tick precision: nanoseconds decode truncated toward zero. A `TimeSpan` past Go's range (about ±292 years, so `TimeSpan.MaxValue` included) throws `GobEncodeException` |
 | `GobEncoder` / `BinaryMarshaler` / `TextMarshaler` | `GobEncoded` or a custom type | Register a codec for typed decoding |
 
 ## Where to go next

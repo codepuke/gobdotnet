@@ -388,11 +388,24 @@ public abstract class GobFieldType
     public static readonly GobFieldType Complex = new PrimitiveType("Complex", BootstrapTypeIds.Complex);
     public static readonly GobFieldType Interface = new PrimitiveType("Interface", BootstrapTypeIds.Interface);
 
-    // Semantic: Go's time.Duration is int64 nanoseconds → TimeSpan
+    /// <summary>
+    /// Go's <c>time.Duration</c>, int64 nanoseconds, as a <see cref="TimeSpan"/>. A
+    /// TimeSpan goes out as its exact count of nanoseconds; one past Go's range (about
+    /// ±292 years) throws <see cref="GobEncodeException"/>. Nanoseconds decode truncated
+    /// toward zero to 100 ns ticks, as Go's <c>Duration.Truncate</c> does: -1,500 ns is
+    /// -1.5 µs, and -150 ns is -100 ns.
+    /// </summary>
     public static readonly GobFieldType Duration = new SemanticIntType<TimeSpan>(
         ns => TimeSpan.FromTicks(ns / 100),
-        ts => ts.Ticks * 100,
+        DurationNanoseconds,
         TimeSpan.Zero);
+
+    internal static long DurationNanoseconds(TimeSpan ts) =>
+        ts.Ticks is >= long.MinValue / 100 and <= long.MaxValue / 100
+            ? ts.Ticks * 100
+            : throw new GobEncodeException(
+                $"The TimeSpan {ts} is out of the range of Go's time.Duration, int64 nanoseconds: about ±292 years " +
+                $"({TimeSpan.FromTicks(long.MinValue / 100)} to {TimeSpan.FromTicks(long.MaxValue / 100)}).");
 
     // Composite factories
     public static GobFieldType SliceOf(GobFieldType elem) =>

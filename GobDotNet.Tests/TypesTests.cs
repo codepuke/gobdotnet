@@ -420,3 +420,72 @@ public class TypesTests
     [GobStruct("S")]
     public class ClassWithUnsupportedType { public Uri Url { get; set; } = new("http://x"); }
 }
+
+/// <summary>
+/// <see cref="GobFieldType.Duration"/>: a <see cref="TimeSpan"/> as Go's
+/// <c>time.Duration</c>, int64 nanoseconds. A TimeSpan goes out as its exact count, and
+/// one past Go's range (about ±292 years) is an encode error, not a wrapped number;
+/// nanoseconds decode truncated toward zero to 100 ns ticks, as Go's
+/// <c>Duration.Truncate</c> does.
+/// </summary>
+public partial class DurationRangeTests
+{
+    private static readonly GobSchema Dur = new("Dur", ("D", GobFieldType.Duration));
+
+    private static byte[] Encode(TimeSpan ts) => Gob.Encode(new Dictionary<string, object?> { ["D"] = ts }, Dur);
+
+    public static TheoryData<TimeSpan> OutOfRange => new()
+    {
+        TimeSpan.MaxValue,
+        TimeSpan.MinValue,
+        TimeSpan.FromDays(109_575), // 300 years
+        TimeSpan.FromTicks(long.MaxValue / 100 + 1),
+        TimeSpan.FromTicks(long.MinValue / 100 - 1),
+    };
+
+    [Theory]
+    [MemberData(nameof(OutOfRange))]
+    public void PastGosRange_IsAnEncodeError(TimeSpan ts)
+    {
+        var error = Assert.Throws<GobEncodeException>(() => Encode(ts));
+        Assert.Contains(ts.ToString(), error.Message);
+        Assert.Contains("292 years", error.Message);
+        Assert.Contains("Dur.D", error.Message);
+    }
+
+    [Fact]
+    public void AtGosRange_RoundTrips()
+    {
+        foreach (long ticks in new[] { long.MaxValue / 100, long.MinValue / 100 })
+        {
+            var back = Gob.Decode<GobObject>(Encode(TimeSpan.FromTicks(ticks)));
+            Assert.Equal(ticks * 100, back["D"]);
+        }
+    }
+
+    [Fact]
+    public void Nanoseconds_DecodeTruncatedTowardZero()
+    {
+        var schema = new GobSchema("Dur", ("D", GobFieldType.Int));
+        foreach (var (ns, ticks) in new[] { (-1500L, -15L), (-150L, -1L), (-99L, 0L), (199L, 1L) })
+        {
+            var dec = new GobDecoder(new MemoryStream(Gob.Encode(new Dictionary<string, object?> { ["D"] = ns }, schema)));
+            dec.Register<DurationClass>("Dur");
+            Assert.Equal(ticks, dec.Decode<DurationClass>().D.Ticks);
+        }
+    }
+
+    [SkippableFact]
+    [Trait("Category", "GoVerify")]
+    public void GoVerify_TheLargestDuration()
+    {
+        Skip.IfNot(GoVerifyTests.GoAvailable(), "go not on PATH");
+        var schema = new GobSchema("EventDuration", ("Name", GobFieldType.String), ("Timeout", GobFieldType.Duration));
+        var result = GoVerifyTests.RunGoVerify("struct_duration", Gob.Encode(new Dictionary<string, object?>
+            { ["Name"] = "max", ["Timeout"] = TimeSpan.FromTicks(long.MaxValue / 100) }, schema));
+        Assert.Equal(long.MaxValue / 100 * 100, result.GetProperty("Timeout").GetInt64());
+    }
+
+    [GobStruct("Dur")]
+    public partial class DurationClass { public TimeSpan D { get; set; } }
+}

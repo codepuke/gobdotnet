@@ -185,6 +185,10 @@ collection types that contain themselves. Install it the same way, at tag
   silently. A finite value past `float.MaxValue` is now a `GobDecodeException`
   ("out of its range"), as Go's decoder refuses it for a `float32`, on both
   paths; infinities, NaN and underflow still convert.
+- **A `TimeSpan` past Go's `time.Duration` range wrapped silently**:
+  `TimeSpan.MaxValue` went out as -100 ns, and 300 years as a large negative
+  number. The nanosecond count is now range-checked, and one past about ±292
+  years throws `GobEncodeException` naming the `TimeSpan` and the range.
 - **An `Encode` call that throws now writes nothing and changes nothing.** A
   value that failed inside an interface left the types whose definitions sat
   in the discarded interface buffer marked as sent, so every later value of

@@ -210,7 +210,7 @@ A registered class gets each field by Go field name (`[GobField(Name)]` honoured
 | `interface{}` | `object?` | Concrete value embedded; structs become `GobObject`. With `WrapInterfaces`, every value is a `GobInterface` keeping its Go name |
 | `time.Time` | `DateTimeOffset` | Requires `DefaultCodecs.All` |
 | `uuid.UUID` | `Guid` | Requires `DefaultCodecs.All` |
-| `time.Duration` | `TimeSpan` via `GobFieldType.Duration` | 100 ns tick precision |
+| `time.Duration` | `TimeSpan` via `GobFieldType.Duration` | 100 ns tick precision: nanoseconds decode truncated toward zero. A `TimeSpan` past Go's range (about ±292 years, so `TimeSpan.MaxValue` included) throws `GobEncodeException` |
 | `GobEncoder`/`BinaryMarshaler`/`TextMarshaler` | `GobEncoded` or custom type | Register a codec for typed decoding |
 
 ---
@@ -668,7 +668,7 @@ Measured on Apple M3 Max, .NET 10.0.5, BenchmarkDotNet short job. Compared again
 - **No pointer types.** Go pointers are transparent in gob; gobdotnet does not model them.
 - **No `BigInteger`.** Throws `GobEncodeException` at schema derivation: fail loud.
 - **A top-level Go array decodes to `object?[]`, which needs its type to encode.** Go's `[3]int` sent on its own decodes to an `object?[]` of 3 elements (a slice to `List<object?>`, a map to `Dictionary<object, object?>`), whose C# type does not say which Go type it was: encode it with `enc.Encode(arr, GobFieldType.ArrayOf(GobFieldType.Int, 3))` (see [Encoding](docs/03-encoding.md#top-level-values-with-their-go-type)). An array inside a decoded struct keeps its type in the struct's schema (`ArrayOf`), so it re-encodes as an array with no help. A C# array property derives as a slice.
-- **`time.Duration` precision.** `TimeSpan` has 100 ns tick precision; sub-tick nanoseconds are truncated on decode.
+- **`time.Duration` precision and range.** `TimeSpan` has 100 ns tick precision; sub-tick nanoseconds are truncated toward zero on decode, as Go's `Duration.Truncate` does. A `TimeSpan` beyond Go's range, about ±292 years, throws `GobEncodeException` rather than wrapping.
 - **`time.Time` values `DateTimeOffset` cannot hold** (years outside 1 to 9999, offsets beyond ±14 hours or not in whole minutes) decode as `GobEncoded`, which re-encodes unchanged.
 - **Zone name loss.** Go's IANA zone name does not survive a round-trip through `DateTimeOffset`.
 - **Semantic type decode is encoder-side only.** The decoder returns the underlying wire primitive (`long`, `ulong`, `double`, or `string`); callers convert back to the semantic type themselves.

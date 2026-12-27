@@ -203,3 +203,8 @@ var encoded = Gob.Encode(
 var decoded = Gob.Decode<GobObject>(encoded);
 // decoded["Duration"] == 5_000_000_000L
 ```
+
+A `TimeSpan` goes out as its exact count of nanoseconds, and one past Go's range,
+about ±292 years (`TimeSpan.MaxValue` included), throws `GobEncodeException`.
+Nanoseconds decode into a `TimeSpan` truncated toward zero to its 100 ns ticks, as
+Go's `Duration.Truncate` does.
