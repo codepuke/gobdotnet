@@ -210,6 +210,32 @@ try { enc.Encode(value); }
 catch (GobEncodeException ex) { /* unsupported type, missing codec, schema error */ }
 ```
 
+A value of the wrong C# type for its Go kind is a `GobEncodeException` whose message
+starts with where it is, as `Outer.Items[1].X:` (a struct and field, an element's
+index, a map key or the value at a key), and names the Go kind and the C# type. Nothing
+is converted silently, and no `OverflowException`, `InvalidCastException` or
+`FormatException` escapes. Each kind takes the types its decoder produces, plus these:
+
+| Go kind | Takes |
+|---|---|
+| `bool` | `bool` only |
+| `int`, `uint` | any integer type (`long`, `int`, `byte`, `ulong`, `nint`, `Int128` and the rest) or an enum, whose value fits `int64` or `uint64`; not `bool`, `char`, `decimal`, `double`, `float` or `string` |
+| `float` | `double`, `float` or an integer type |
+| `complex` | `Complex`, `double`, `float` or an integer type |
+| `string` | `string` only |
+| `[]byte` | `byte[]`, or any other `IList<byte>` such as a `List<byte>`, which is copied |
+| slice, array | any `IEnumerable` but a `string` or a dictionary; an array needs exactly its length |
+| map | any `IDictionary` |
+| struct | a `GobObject` or `[GobStruct]` instance whose schema has the field's definition, or a dictionary with string keys |
+| semantic type | its own C# type |
+
+A null is the kind's zero value (an array needs its elements), and a null struct field
+is omitted. A dictionary written as a struct may hold only the struct's field names:
+another key, a typo say, is an error naming the key and the struct, as is a
+`GobObject` with a field its schema lacks. An exception thrown by your own code while
+encoding, a property getter, a codec or a semantic type's conversion, becomes a
+`GobEncodeException` with the original as its `InnerException`.
+
 `BigInteger` as a `[GobStruct]` property type throws `GobEncodeException` at schema
 derivation. That is deliberate: fail loud rather than silently truncate.
 

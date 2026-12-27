@@ -131,9 +131,9 @@ public class EncodeDepthTests
     {
         // Each interface is a level, and a struct inside one is not.
         var box = new GobSchema("Box", ("V", GobFieldType.Interface));
-        object? Boxes(int interfaces)
+        object Boxes(int interfaces)
         {
-            object? v = 1L;
+            object v = 1L;
             v = new GobInterface("int", GobFieldType.Int, v);
             for (int i = 1; i < interfaces; i++)
                 v = new GobInterface("main.Box", GobFieldType.StructOf(box), new GobObject("Box", box, [new("V", v)]));

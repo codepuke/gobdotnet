@@ -12,6 +12,23 @@ collection types that contain themselves. Install it the same way, at tag
 
 ### Breaking changes
 
+- **A value of the wrong C# type for its Go kind throws `GobEncodeException`**,
+  where v0.1.0 wrote something else or let a platform exception out: `3.7` in
+  an `int` field went out as 4, `"12"` as 12, a `char` as its code, a string
+  in a slice field as its characters, a non-collection as an empty slice or
+  map, a nested struct given as any other object as an all-zero struct, and an
+  out-of-range integer threw `OverflowException`. Each kind now takes the
+  types its decoder produces plus exact conversions (any integer type or enum
+  in range for an `int` or `uint`, an integer for a `float`, a `List<byte>`
+  for `[]byte`, any `IEnumerable` but a string or dictionary for a slice, a
+  dictionary with string keys for a struct), and the message names where the
+  value is (`S.Items[1].X:`), the Go kind and the C# type. A dictionary or
+  `GobObject` with a name the struct has no field for is an error (it was
+  dropped silently), and so is a struct value whose own schema has another
+  definition than the field's. Exceptions from user code while encoding
+  (getters, semantic conversions) are wrapped as codec exceptions already
+  were, with the original as `InnerException`.
+
 - **An empty map field is sent**, with a count of 0, as Go sends one; only a
   null map is omitted. v0.1.0 omitted empty maps, so Go read `map[string]int{}`
   back as nil, and a Go receiver that wrote to it panicked. An absent map field

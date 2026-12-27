@@ -592,6 +592,8 @@ Damaged or hostile input always throws `GobDecodeException`: forged counts and l
 
 `BigInteger` as a `[GobStruct]` property type throws `GobEncodeException` at schema derivation: fail loud, not silent truncation.
 
+A value of the wrong C# type for its Go kind (a `double` for an `int`, a string for a slice, an integer out of range, a dictionary key the struct has no field for) throws `GobEncodeException` naming where it is (`Outer.Items[1].X:`), the Go kind and the C# type; nothing is converted silently. See [Encoding](docs/03-encoding.md#errors) for what each kind takes. An exception from your own code while encoding (a getter, a codec, a semantic type's conversion) becomes a `GobEncodeException` with it as the `InnerException`.
+
 The encoder enforces the decoder's 10,000-level depth limit, counting levels the same way, and checks the thread's stack in values and in type definitions alike: a value its decoder would refuse for depth, or one too deep for the stack, throws `GobEncodeException`.
 
 An `Encode` call is all or nothing: one that throws writes nothing to the stream and leaves the encoder as it was, so it can go on writing, and the types the failed value would have defined are defined by the next value that needs them.

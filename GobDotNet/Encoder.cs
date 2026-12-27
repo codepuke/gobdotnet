@@ -74,7 +74,7 @@ public sealed class GobEncoder
     {
         ArgumentNullException.ThrowIfNull(value);
         ArgumentNullException.ThrowIfNull(schema);
-        Run(() => EncodeStructValue(schema, name => value.TryGetValue(name, out var v) ? v : null));
+        Run(() => EncodeStructValue(schema, value));
     }
 
     /// <summary>
@@ -107,7 +107,7 @@ public sealed class GobEncoder
                         throw new GobEncodeException(
                             $"The GobInterface {iface.GoName} is an interface value: encode it with " +
                             "GobFieldType.Interface, or on its own.");
-                    EncodeStructValue(st.Schema, MakeFieldGetter(value));
+                    EncodeStructValue(st.Schema, value);
                     break;
                 default:
                     int typeId = GetOrAllocateTypeId(type);
@@ -248,7 +248,7 @@ public sealed class GobEncoder
         // GobObject carries its schema.
         if (value is GobObject go)
         {
-            EncodeStructValue(go.Schema, name => go.TryGetValue(name, out var v) ? v : null);
+            EncodeStructValue(go.Schema, go);
             return;
         }
 
@@ -263,7 +263,7 @@ public sealed class GobEncoder
         if (value != null && GobGenerated.IsGobStruct(declaredType))
         {
             var schema = GobSchema.For(declaredType);
-            EncodeStructValue(schema, Poco.GetterFor(value));
+            EncodeStructValue(schema, value);
             return;
         }
 
@@ -380,32 +380,140 @@ public sealed class GobEncoder
 
     // ── Struct encoding ───────────────────────────────────────────────────────
 
-    private void EncodeStructValue(GobSchema schema, Func<string, object?> getField)
+    private void EncodeStructValue(GobSchema schema, object? container)
     {
         int typeId = EnsureStructTypeDef(schema);
-        EmitValueMessage(typeId, w => EncodeStructPayload(schema, getField, w));
+        EmitValueMessage(typeId, w => EncodeStructPayload(schema, container, w));
     }
 
-    private void EncodeStructPayload(GobSchema schema, Func<string, object?> getField, GobWriter writer)
+    /// <summary>Reads a struct value's field by Go name: true when the container has it.</summary>
+    private delegate bool FieldReader(string name, out object? value);
+
+    /// <summary>
+    /// How to read the fields of a value written as the struct <paramref name="schema"/>:
+    /// a <see cref="GobObject"/> or <c>[GobStruct]</c> instance whose schema has the same
+    /// definition, a dictionary with string keys, or null (every field zero).
+    /// <paramref name="entries"/> is how many fields the container holds, so names the
+    /// schema lacks can be found, or -1 for an instance, whose properties are its fields.
+    /// </summary>
+    private FieldReader StructReader(GobSchema schema, object? container, out int entries)
+    {
+        switch (container)
+        {
+            case null:
+                entries = 0;
+                return static (string _, out object? v) => { v = null; return false; };
+            case GobObject go:
+                if (!SameStructType(go.Schema, schema))
+                    throw new GobEncodeException(
+                        $"A Go struct {StructName(schema)} cannot be written from a GobObject of another struct type, " +
+                        $"{StructName(go.Schema)}: its schema's definition (its name, or its fields in order) differs.");
+                entries = go.Count;
+                return go.TryGetValue;
+            case IDictionary<string, object?> fields:
+                entries = fields.Count;
+                return fields.TryGetValue;
+            case IDictionary dict:
+                entries = dict.Count;
+                return (string name, out object? v) =>
+                {
+                    bool has = dict.Contains(name);
+                    v = has ? dict[name] : null;
+                    return has;
+                };
+        }
+        var type = container.GetType();
+        if (GobGenerated.IsGobStruct(type))
+        {
+            if (!SameStructType(GobSchema.For(type), schema))
+                throw new GobEncodeException(
+                    $"A Go struct {StructName(schema)} cannot be written from a {Poco.Describe(type)}: its schema's " +
+                    "definition (its name, or its fields in order) differs.");
+            var read = Poco.GetterFor(container);
+            entries = -1;
+            return (string name, out object? v) => { v = read(name); return true; };
+        }
+        throw EncodeValues.Mismatch($"struct {StructName(schema)}",
+            "a GobObject, a dictionary with string keys or a [GobStruct] instance", container);
+    }
+
+    private bool SameStructType(GobSchema a, GobSchema b) =>
+        ReferenceEquals(a, b) || ReferenceEquals(Representative(a), Representative(b));
+
+    private static string StructName(GobSchema schema) => schema.Name.Length == 0 ? "(unnamed)" : schema.Name;
+
+    private void EncodeStructPayload(GobSchema schema, object? container, GobWriter writer)
     {
         EnsureStack();
+        var read = StructReader(schema, container, out int entries);
+        int found = 0;
         int prevFieldIndex = -1;
         for (int i = 0; i < schema.Fields.Count; i++)
         {
             var (name, fieldType) = schema.Fields[i];
-            object? value = getField(name);
-            // A lazy sequence is enumerated once, here, so whether it is empty is known.
-            if (fieldType is SliceType && value is IEnumerable sequence && value is not (ICollection or string))
-                value = sequence.Cast<object?>().ToList();
+            try
+            {
+                if (!ReadField(read, name, container, out object? value)) { }
+                else found++;
+                // A lazy sequence is enumerated once, here, so whether it is empty is known.
+                if (fieldType is SliceType && value is IEnumerable sequence && value is not (ICollection or string))
+                    value = sequence.Cast<object?>().ToList();
 
-            if (IsZeroValue(fieldType, value)) continue;
+                if (IsZeroValue(fieldType, value)) continue;
 
-            int delta = i - prevFieldIndex;
-            writer.WriteUInt((ulong)delta);
-            EncodeFieldValue(fieldType, value, writer);
-            prevFieldIndex = i;
+                int delta = i - prevFieldIndex;
+                writer.WriteUInt((ulong)delta);
+                EncodeFieldValue(fieldType, value, writer);
+                prevFieldIndex = i;
+            }
+            catch (GobEncodeException ex) when (ex.AddPath(EncodePathSegment.InField(schema.Name, name)))
+            {
+            }
         }
+        if (entries >= 0 && found < entries)
+            throw UnknownField(schema, container!);
         writer.WriteUInt(0); // struct terminator
+    }
+
+    /// <summary>Reads a field; an exception from user code (a property getter) is the encode error.</summary>
+    private static bool ReadField(FieldReader read, string name, object? container, out object? value)
+    {
+        try
+        {
+            return read(name, out value);
+        }
+        catch (Exception ex) when (ex is not GobException and not OutOfMemoryException)
+        {
+            var cause = ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
+            throw new GobEncodeException(
+                $"Reading the property of {EncodeValues.Describe(container)} threw {cause.GetType().Name}: {cause.Message}", cause);
+        }
+    }
+
+    /// <summary>The error for a container that holds a name the struct has no field for.</summary>
+    private static GobEncodeException UnknownField(GobSchema schema, object container)
+    {
+        var names = schema.Fields.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
+        IEnumerable keys = container switch
+        {
+            GobObject go => go.Keys,
+            IDictionary<string, object?> fields => fields.Keys,
+            IDictionary dict => dict.Keys,
+            _ => Array.Empty<object>(),
+        };
+        foreach (object? key in keys)
+        {
+            if (key is not string name)
+                return new GobEncodeException(
+                    $"A {EncodeValues.Describe(container)} written as the Go struct {StructName(schema)} has the key " +
+                    $"{key} ({EncodeValues.Describe(key)}): its keys must be the struct's field names.");
+            if (!names.Contains(name))
+                return new GobEncodeException(
+                    $"The Go struct {StructName(schema)} has no field \"{name}\", but the " +
+                    $"{EncodeValues.Describe(container)} written as it has that key. Remove the key, or add the field " +
+                    "to the schema.");
+        }
+        return new GobEncodeException($"The {EncodeValues.Describe(container)} has names the Go struct {StructName(schema)} lacks.");
     }
 
     private void EncodeFieldValue(GobFieldType ft, object? value, GobWriter writer)
@@ -419,13 +527,13 @@ public sealed class GobEncoder
         {
             switch (p.BootstrapId)
             {
-                case BootstrapTypeIds.Int:     writer.WriteInt(Convert.ToInt64(value)); break;
-                case BootstrapTypeIds.UInt:    writer.WriteUInt(Convert.ToUInt64(value)); break;
-                case BootstrapTypeIds.Bool:    writer.WriteBool((bool)value!); break;
-                case BootstrapTypeIds.Float:   writer.WriteFloat(Convert.ToDouble(value)); break;
-                case BootstrapTypeIds.Complex: writer.WriteComplex((Complex)value!); break;
-                case BootstrapTypeIds.String:  writer.WriteString((string)(value ?? "")); break;
-                case BootstrapTypeIds.Bytes:   writer.WriteBytes((byte[])(value ?? Array.Empty<byte>())); break;
+                case BootstrapTypeIds.Int:     writer.WriteInt(EncodeValues.ToInt64(value)); break;
+                case BootstrapTypeIds.UInt:    writer.WriteUInt(EncodeValues.ToUInt64(value)); break;
+                case BootstrapTypeIds.Bool:    writer.WriteBool(EncodeValues.ToBool(value)); break;
+                case BootstrapTypeIds.Float:   writer.WriteFloat(EncodeValues.ToDouble(value)); break;
+                case BootstrapTypeIds.Complex: writer.WriteComplex(EncodeValues.ToComplex(value)); break;
+                case BootstrapTypeIds.String:  writer.WriteString(EncodeValues.ToText(value)); break;
+                case BootstrapTypeIds.Bytes:   writer.WriteBytes(EncodeValues.ToBytes(value)); break;
                 case BootstrapTypeIds.Interface:
                     EnterNesting();
                     EncodeInterfaceValue(value, writer);
@@ -437,7 +545,15 @@ public sealed class GobEncoder
 
         if (ft is ISemanticGobFieldType semantic)
         {
-            semantic.WriteValue(writer, value);
+            try
+            {
+                semantic.WriteValue(writer, value);
+            }
+            catch (Exception ex) when (ex is not GobException and not OutOfMemoryException)
+            {
+                throw new GobEncodeException(
+                    $"The semantic type's conversion of {EncodeValues.Describe(value)} threw {ex.GetType().Name}: {ex.Message}", ex);
+            }
             return;
         }
 
@@ -450,8 +566,7 @@ public sealed class GobEncoder
         if (ft is StructType st)
         {
             EnterNesting();
-            var getter = MakeFieldGetter(value);
-            EncodeStructPayload(st.Schema, getter, writer);
+            EncodeStructPayload(st.Schema, value, writer);
             _depth--;
             return;
         }
@@ -485,13 +600,18 @@ public sealed class GobEncoder
 
     // ── Collections ───────────────────────────────────────────────────────────
 
+    /// <summary>Writes a slice: null is an empty one, as Go writes a nil slice element.</summary>
     private void EncodeSliceElements(GobFieldType elemType, object? value, GobWriter writer)
     {
         EnsureStack();
-        var items = ToObjectList(value);
+        if (value is null)
+        {
+            writer.WriteUInt(0);
+            return;
+        }
+        var items = EncodeValues.Elements(value, "slice");
         writer.WriteUInt((ulong)items.Count);
-        foreach (var item in items)
-            EncodeFieldValue(elemType, item, writer);
+        EncodeElements(elemType, items, writer);
     }
 
     /// <summary>
@@ -503,37 +623,60 @@ public sealed class GobEncoder
     private void EncodeArrayElements(ArrayType ar, object? value, GobWriter writer)
     {
         EnsureStack();
-        if (value is not null and not IEnumerable)
+        string kind = $"array of {ar.Length} elements";
+        if (value is null)
+            throw new GobEncodeException($"A Go {kind} cannot be written from null.");
+        var items = EncodeValues.Elements(value, kind);
+        if (items.Count != ar.Length)
             throw new GobEncodeException(
-                $"A Go array of {ar.Length} elements needs a collection, not {value.GetType().Name}.");
-        var items = ToObjectList(value);
-        if (value is null || items.Count != ar.Length)
-            throw new GobEncodeException(
-                $"A Go array of {ar.Length} elements cannot be written from " +
-                (value is null ? "null." : $"{items.Count} elements: its length is part of its type."));
+                $"A Go {kind} cannot be written from {items.Count} elements: its length is part of its type.");
         writer.WriteUInt((ulong)items.Count);
-        foreach (var item in items)
-            EncodeFieldValue(ar.Elem, item, writer);
+        EncodeElements(ar.Elem, items, writer);
     }
 
-    private void EncodeMapElements(MapType m, object? value, GobWriter writer)
+    private void EncodeElements(GobFieldType elemType, IList items, GobWriter writer)
     {
-        EnsureStack();
-        if (value is not IDictionary dict) { writer.WriteUInt(0); return; }
-        writer.WriteUInt((ulong)dict.Count);
-        foreach (DictionaryEntry entry in dict)
+        for (int i = 0; i < items.Count; i++)
         {
-            EncodeFieldValue(m.Key, entry.Key, writer);
-            EncodeFieldValue(m.Value, entry.Value, writer);
+            try
+            {
+                EncodeFieldValue(elemType, items[i], writer);
+            }
+            catch (GobEncodeException ex) when (ex.AddPath(EncodePathSegment.AtIndex(i)))
+            {
+            }
         }
     }
 
-    private static List<object?> ToObjectList(object? value)
+    /// <summary>Writes a map: any <see cref="IDictionary"/>; null is an empty one, as Go writes a nil map element.</summary>
+    private void EncodeMapElements(MapType m, object? value, GobWriter writer)
     {
-        if (value is null) return [];
-        if (value is IEnumerable en)
-            return en.Cast<object?>().ToList();
-        return [];
+        EnsureStack();
+        if (value is null)
+        {
+            writer.WriteUInt(0);
+            return;
+        }
+        if (value is not IDictionary dict)
+            throw EncodeValues.Mismatch("map", "an IDictionary", value);
+        writer.WriteUInt((ulong)dict.Count);
+        foreach (DictionaryEntry entry in dict)
+        {
+            try
+            {
+                EncodeFieldValue(m.Key, entry.Key, writer);
+            }
+            catch (GobEncodeException ex) when (ex.AddPath(EncodePathSegment.AtKey(entry.Key)))
+            {
+            }
+            try
+            {
+                EncodeFieldValue(m.Value, entry.Value, writer);
+            }
+            catch (GobEncodeException ex) when (ex.AddPath(EncodePathSegment.AtValue(entry.Key)))
+            {
+            }
+        }
     }
 
     // ── Interface values ──────────────────────────────────────────────────────
@@ -596,7 +739,7 @@ public sealed class GobEncoder
         var savedSink = _sink;
         _sink = writer;
         if (type is StructType st)
-            EncodeStructPayload(st.Schema, MakeFieldGetter(concrete), dataWriter); // structs need no singleton wrapper
+            EncodeStructPayload(st.Schema, concrete, dataWriter); // structs need no singleton wrapper
         else
         {
             dataWriter.WriteUInt(0); // singleton wrapper
@@ -833,14 +976,12 @@ public sealed class GobEncoder
         buffer.SetLength(0);
     }
 
-    private void EmitScalarMessage(int typeId, object? value)
-    {
-        using var bodyMs = new MemoryStream();
-        var bw = new GobWriter(bodyMs);
-        bw.WriteUInt(0); // singleton wrapper
-        WriteBootstrapValue(typeId, value, bw);
-        EmitValueMessage(typeId, bodyMs.ToArray());
-    }
+    private void EmitScalarMessage(int typeId, object? value) =>
+        EmitValueMessage(typeId, w =>
+        {
+            w.WriteUInt(0); // singleton wrapper
+            EncodeFieldValue(GobFieldType.FromBootstrapId(typeId), value, w);
+        });
 
     private void EmitFramedBytes(byte[] payload)
     {
@@ -849,20 +990,6 @@ public sealed class GobEncoder
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
-
-    private static void WriteBootstrapValue(int typeId, object? value, GobWriter w)
-    {
-        switch (typeId)
-        {
-            case BootstrapTypeIds.Int:     w.WriteInt(Convert.ToInt64(value)); break;
-            case BootstrapTypeIds.UInt:    w.WriteUInt(Convert.ToUInt64(value)); break;
-            case BootstrapTypeIds.Bool:    w.WriteBool((bool)value!); break;
-            case BootstrapTypeIds.Float:   w.WriteFloat(Convert.ToDouble(value)); break;
-            case BootstrapTypeIds.Complex: w.WriteComplex((Complex)value!); break;
-            case BootstrapTypeIds.String:  w.WriteString((string)(value ?? "")); break;
-            case BootstrapTypeIds.Bytes:   w.WriteBytes((byte[])(value ?? Array.Empty<byte>())); break;
-        }
-    }
 
     private static int? GetBootstrapTypeIdForCSharpType(Type t)
     {
@@ -880,19 +1007,9 @@ public sealed class GobEncoder
     {
         if (value is null or GobNil) return true;
         if (value is GobInterface) return false; // written, or rejected, by EncodeFieldValue
-        if (ft is PrimitiveType p) return p.BootstrapId switch
-        {
-            BootstrapTypeIds.Bool    => value is false,
-            BootstrapTypeIds.Int     => Convert.ToInt64(value) == 0L,
-            BootstrapTypeIds.UInt    => Convert.ToUInt64(value) == 0UL,
-            BootstrapTypeIds.Float   => Convert.ToDouble(value) == 0.0,
-            BootstrapTypeIds.Complex => value is Complex c && c == Complex.Zero,
-            BootstrapTypeIds.String  => value is string s && s.Length == 0,
-            BootstrapTypeIds.Bytes   => value is byte[] b && b.Length == 0,
-            BootstrapTypeIds.Interface => false, // non-null interface is never zero
-            _ => false
-        };
-        if (ft is ISemanticGobFieldType sem)
+        // A value of a type the kind does not take is not zero: EncodeFieldValue rejects it.
+        if (ft is PrimitiveType p) return EncodeValues.IsZero(p.BootstrapId, value);
+        if (ft is ISemanticGobFieldType)
         {
             // Cheap check: Duration zero is TimeSpan.Zero
             if (value is TimeSpan ts) return ts == TimeSpan.Zero;
@@ -901,20 +1018,12 @@ public sealed class GobEncoder
         if (ft is MarshalerFieldType) return false; // marshaler values are never zero unless null
         // As Go decides: a slice field is omitted when empty, and a map field only when
         // nil, since a receiver may write to an empty map and would panic on a nil one.
-        if (ft is SliceType)  return value is ICollection { Count: 0 };
+        if (ft is SliceType)  return value is ICollection { Count: 0 } and not IDictionary;
         if (ft is MapType)    return false;
         if (ft is ArrayType)  return false; // Go sends an array field even when all its elements are zero
         if (ft is StructType) return false; // structs are never zero
         return false;
     }
-
-    private static Func<string, object?> MakeFieldGetter(object? container) => container switch
-    {
-        GobObject go => name => go.TryGetValue(name, out var v) ? v : null,
-        IDictionary<string, object?> dict => name => dict.TryGetValue(name, out var v) ? v : null,
-        null => _ => null,
-        _ => Poco.GetterFor(container)
-    };
 }
 
 /// <summary>

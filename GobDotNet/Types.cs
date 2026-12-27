@@ -572,7 +572,7 @@ internal sealed class SemanticIntType<T>(Func<long, T> decode, Func<T, long> enc
     internal T Zero { get; } = zero;
     int ISemanticGobFieldType.WireBootstrapId => BootstrapTypeIds.Int;
     void ISemanticGobFieldType.WriteValue(GobWriter w, object? v) =>
-        w.WriteInt(v == null ? 0L : encode((T)v));
+        w.WriteInt(v switch { null => 0L, T t => encode(t), _ => throw EncodeValues.SemanticMismatch("int", typeof(T), v) });
 }
 
 internal sealed class SemanticUIntType<T>(Func<ulong, T> decode, Func<T, ulong> encode, T zero)
@@ -583,7 +583,7 @@ internal sealed class SemanticUIntType<T>(Func<ulong, T> decode, Func<T, ulong> 
     internal T Zero { get; } = zero;
     int ISemanticGobFieldType.WireBootstrapId => BootstrapTypeIds.UInt;
     void ISemanticGobFieldType.WriteValue(GobWriter w, object? v) =>
-        w.WriteUInt(v == null ? 0UL : encode((T)v));
+        w.WriteUInt(v switch { null => 0UL, T t => encode(t), _ => throw EncodeValues.SemanticMismatch("uint", typeof(T), v) });
 }
 
 internal sealed class SemanticStringType<T>(Func<string, T> decode, Func<T, string> encode, T zero)
@@ -594,7 +594,7 @@ internal sealed class SemanticStringType<T>(Func<string, T> decode, Func<T, stri
     internal T Zero { get; } = zero;
     int ISemanticGobFieldType.WireBootstrapId => BootstrapTypeIds.String;
     void ISemanticGobFieldType.WriteValue(GobWriter w, object? v) =>
-        w.WriteString(v == null ? "" : encode((T)v));
+        w.WriteString(v switch { null => "", T t => encode(t), _ => throw EncodeValues.SemanticMismatch("string", typeof(T), v) });
 }
 
 internal sealed class SemanticFloatType<T>(Func<double, T> decode, Func<T, double> encode, T zero)
@@ -605,7 +605,7 @@ internal sealed class SemanticFloatType<T>(Func<double, T> decode, Func<T, doubl
     internal T Zero { get; } = zero;
     int ISemanticGobFieldType.WireBootstrapId => BootstrapTypeIds.Float;
     void ISemanticGobFieldType.WriteValue(GobWriter w, object? v) =>
-        w.WriteFloat(v == null ? 0.0 : encode((T)v));
+        w.WriteFloat(v switch { null => 0.0, T t => encode(t), _ => throw EncodeValues.SemanticMismatch("float", typeof(T), v) });
 }
 
 // ── Attributes ────────────────────────────────────────────────────────────────
