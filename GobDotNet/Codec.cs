@@ -67,9 +67,27 @@ internal sealed class GobWriter(Stream stream)
         WriteUInt(value ? 1UL : 0UL);
     }
 
+    // Throws for a lone surrogate, where Encoding.UTF8 would write U+FFFD in its place.
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    /// <summary>
+    /// Writes a string as UTF-8. A lone surrogate, which UTF-8 cannot encode, throws
+    /// <see cref="GobEncodeException"/>: the encoder never changes a string silently.
+    /// </summary>
     public void WriteString(string value)
     {
-        byte[] bytes = Encoding.UTF8.GetBytes(value);
+        byte[] bytes;
+        try
+        {
+            bytes = StrictUtf8.GetBytes(value);
+        }
+        catch (EncoderFallbackException ex)
+        {
+            char unit = ex.CharUnknown != default ? ex.CharUnknown : ex.CharUnknownHigh != default ? ex.CharUnknownHigh : ex.CharUnknownLow;
+            throw new GobEncodeException(
+                $"A string of {value.Length} UTF-16 units has a lone surrogate, U+{(int)unit:X4} at index {ex.Index}, " +
+                "which UTF-8 cannot encode; Go would read U+FFFD in its place. Pair it, or remove it.");
+        }
         WriteUInt((ulong)bytes.Length);
         if (bytes.Length > 0)
             stream.Write(bytes, 0, bytes.Length);

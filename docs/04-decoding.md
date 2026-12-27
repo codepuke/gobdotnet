@@ -209,6 +209,10 @@ var dec = new GobDecoder(stream) { StringErrors = GobStringErrors.Replace };
 var value = Gob.Decode(bytes, stringErrors: GobStringErrors.Replace);
 ```
 
+The encoder is strict the other way, with no option: a .NET string holding a lone
+surrogate, which UTF-8 cannot encode, throws `GobEncodeException` rather than going
+out with U+FFFD in its place.
+
 Replacing is lossy. Distinct Go strings can decode to the same .NET string, so
 Go's `map[string]int{"\xff": 1, "\xfe": 2}` decodes to one entry, `"\uFFFD"`, holding
 whichever value came last.

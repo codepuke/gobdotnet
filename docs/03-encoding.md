@@ -227,7 +227,7 @@ is converted silently, and no `OverflowException`, `InvalidCastException` or
 | `int`, `uint` | any integer type (`long`, `int`, `byte`, `ulong`, `nint`, `Int128` and the rest) or an enum, whose value fits `int64` or `uint64`; not `bool`, `char`, `decimal`, `double`, `float` or `string` |
 | `float` | `double`, `float` or an integer type |
 | `complex` | `Complex`, `double`, `float` or an integer type |
-| `string` | `string` only |
+| `string` | `string` only, with no lone surrogate: UTF-8 cannot hold one, and the encoder never writes U+FFFD in its place |
 | `[]byte` | `byte[]`, or any other `IList<byte>` such as a `List<byte>`, which is copied |
 | slice, array | any `IEnumerable` but a `string` or a dictionary; an array needs exactly its length |
 | map | any `IDictionary` |

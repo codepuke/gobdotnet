@@ -97,3 +97,40 @@ public class StringErrorsTests
             new GobDecoder(new MemoryStream()) { StringErrors = (GobStringErrors)7 });
     }
 }
+
+/// <summary>
+/// The encoder never changes a string silently: a lone surrogate, which UTF-8 cannot
+/// encode, is a <see cref="GobEncodeException"/>, where it went out as U+FFFD. There is
+/// no option: <see cref="GobDecoder.StringErrors"/> is decode-only.
+/// </summary>
+public class LoneSurrogateTests
+{
+    private static readonly GobSchema Str = new("Str", ("S", GobFieldType.String));
+
+    [Fact]
+    public void LoneSurrogate_IsAnEncodeError()
+    {
+        // Not theory data: test discovery would turn a lone surrogate into U+FFFD.
+        foreach (string s in new[] { "a\uD800b", "\uDC00", "end\uD83D" })
+        {
+            var error = Assert.Throws<GobEncodeException>(() => Gob.Encode(new Dictionary<string, object?> { ["S"] = s }, Str));
+            Assert.Contains("surrogate", error.Message);
+            Assert.Contains("Str.S", error.Message);
+            Assert.Throws<GobEncodeException>(() => Gob.Encode(s));
+        }
+    }
+
+    [Fact]
+    public void SurrogatePairs_AreFine()
+    {
+        Assert.Equal("a😀b", Gob.Decode(Gob.Encode("a😀b")));
+    }
+
+    [Fact]
+    public void LoneSurrogate_InANameOrInterfaceName_IsAnEncodeError()
+    {
+        Assert.Throws<GobEncodeException>(() =>
+            Gob.Encode(new Dictionary<string, object?> { ["S"] = "x" }, new GobSchema("Str\uD800", ("S", GobFieldType.String))));
+        Assert.Throws<GobEncodeException>(() => Gob.Encode(new GobInterface("main.\uD800", GobFieldType.Int, 1L)));
+    }
+}

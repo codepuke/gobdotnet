@@ -12,6 +12,11 @@ collection types that contain themselves. Install it the same way, at tag
 
 ### Breaking changes
 
+- **A string with a lone surrogate throws `GobEncodeException`** when
+  encoded, in a value or a name; v0.1.0 wrote U+FFFD in its place, so the
+  string changed silently. Encoding is strict with no option, as decoding is
+  by default.
+
 - **A `List<byte>` or `IList<byte>` property is Go's `[]byte`**, on both paths
   and at any position (a property, an element, a map value), not a `[]uint`,
   which no Go program means by a byte list: Go refused it ("wrong type
