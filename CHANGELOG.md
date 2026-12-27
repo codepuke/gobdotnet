@@ -4,6 +4,29 @@ All notable changes to gobdotnet are tracked here. The format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v0.2.1
+
+`Decode<T>` into a type of your own needs no registration. Install it the same
+way, at tag `v0.2.1`.
+
+### Fixes
+
+- **`Gob.Decode<T>`, `GobDecoder.Decode<T>` and `TryDecode<T>` create a
+  top-level struct as `T`** with no `Register<T>` call, as encoding one needs
+  none. `Gob.Decode<Point>(Gob.Encode(new Point { X = 3, Y = 4 }))` threw
+  "InvalidCastException: Decoded gob value of type GobObject cannot be cast
+  to Point". When the struct's Go name is not registered, and `T` is a class or
+  struct the decoder can create (a `[GobStruct]` type through its generated
+  factory, so it works under NativeAOT, or by reflection; any other type
+  `Register<T>` takes) that is not itself registered under another Go name,
+  the value becomes a `T`, as a registration for that one value would. A
+  registration still decides: a struct whose Go name is registered becomes the
+  registered type, and `Decode<T>` of another type throws
+  `InvalidCastException` as before. `Decode<GobObject>()`, `Decode<object>()`,
+  and types no struct decodes to (primitives, strings, collections, the base
+  library's types) are unchanged, and so is a struct inside a top-level
+  interface value, which Go would not decode into a `T` either.
+
 ## v0.2.0
 
 NativeAOT and trimming, interface values that keep their Go names, and

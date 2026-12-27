@@ -13,11 +13,11 @@ Working log for implementing gobdotnet. Claude Code reads this at the start of e
 
 ## Current state
 
-**Phase:** All 8 phases done, plus the cross-port decisions D1 to D10 (Session 12), the round-2 review items (Session 13), the round-3 rulings N1, N2, N4, N6, N7, N8, N9 and N10 (Session 14) and the round-4 rulings S1 to S14, T13 and D1 to D15 (Session 15). Version **0.2.0**, ready to tag (`CHANGELOG.md` has the v0.2.0 entry, these changes included; the lead tags, pushes and rebuilds the release assets). **884 tests passing, 1 skipped** (the AOT smoke publish, which runs with `GOBDOTNET_AOT_SMOKE=1` and passes), incl. 88 go_verify cross-validation tests. No new build warnings. CI: `.github/workflows/test.yml` (not yet run on GitHub).
+**Phase:** All 8 phases done, plus the cross-port decisions D1 to D10 (Session 12), the round-2 review items (Session 13), the round-3 rulings N1, N2, N4, N6, N7, N8, N9 and N10 (Session 14) and the round-4 rulings S1 to S14, T13 and D1 to D15 (Session 15), and `Decode<T>` with no registration (Session 16). v0.2.0 is tagged and released (`8177c8f`, CI green); version **0.2.1** is ready to tag (`CHANGELOG.md` has the v0.2.1 entry; the lead tags, pushes and rebuilds the release assets). **894 tests passing, 1 skipped** (the AOT smoke publish, which runs with `GOBDOTNET_AOT_SMOKE=1` and passes), incl. 90 go_verify cross-validation tests. No new build warnings. CI: `.github/workflows/test.yml`.
 **Last session:** 2026-12-26
 **Branch:** main
 
-**Next session should start with:** the first CI run after the lead pushes, then the open notes under "Discovered work, Session 15". NuGet is out of scope for now: installs are a tagged checkout plus `ProjectReference` (README, docs/01).
+**Next session should start with:** the CI run after the lead pushes v0.2.1, then the open notes under "Discovered work, Session 15". NuGet is out of scope for now: installs are a tagged checkout plus `ProjectReference` (README, docs/01).
 
 > **Environment note:** on the macOS machine, `dotnet` 10.0.400 is installed system-wide at `/opt/homebrew/bin/dotnet` and is on `PATH`. On the Linux (WSL) machine there is no system `dotnet`: SDK 10.0.405 is in `~/.dotnet` (installed with `dotnet-install.sh`, no sudo), so run `export PATH=$HOME/.dotnet:$PATH` first.
 
@@ -301,6 +301,7 @@ _(empty — all phases complete)_
 - **2026-12-26 (N7)**: Construction is shared by both paths: a public parameterless constructor (a struct's implicit one counts only when it declares no other public constructor), else the one public constructor whose parameters match properties by name (case-insensitive) and type. A missing or nil field keeps the constructor's value: an `init`-only property takes a fresh instance's (`__d ??= __Defaults()`), a `required` member is set to default when missing, a constructor parameter takes its declared default.
 - **2026-12-26 (N8)**: The release is `v0.2.0` with a `## v0.2.0` CHANGELOG section, as the task and the judge asked, rather than the brief's generic "Unreleased". GOB005 moved from `AnalyzerReleases.Unshipped.md` to `## Release 0.2.0` in `Shipped.md`.
 - **2026-12-26 (N10)**: The workflow mirrors gobts's and pygob's (checkout v7, setup-go v7 with Go 1.27.x, plus setup-dotnet v6 with 10.0.x) and runs gofmt, vet, the fixture freshness check, a go_verify warm-up and `dotnet test GobDotNet.slnx`. The AOT smoke publish stays out of CI: it needs a native toolchain and doubles the run time; the smoke app's analyzers still run in every build.
+- **2026-12-26 (v0.2.1)**: `Decode<T>` creates a top-level struct as `T` per call, not by adding a registration, so a later `Decode()` on the same decoder still returns a `GobObject`. It applies only to a top-level struct (`GoName` null: a struct inside a top-level interface keeps Go's refusal), when its Go name is unregistered and `T` is not registered under another name, and only to types a struct can become: generated ones, `[GobStruct]` ones, and other classes and structs outside the base library's `System` namespaces (not primitives, strings, collections, abstract types or the library's own value types). An uncreatable `T` then throws `GobDecodeException` saying why, where it threw `InvalidCastException`.
 - **2026-12-26 (S1)**: Representatives, not identity or names: a reference-keyed cache (a `ConditionalWeakTable` was twice as slow for one-shot encodes, `c123ba4`), emptied past 4,096 entries, then a comparison with the representatives of the same name and field count. Unnamed schemas follow the same rule, replacing N9's identity keys. Two separately built self-referential collection descriptors are not merged (documented: build one and reuse it).
 - **2026-12-26 (S10)**: Staging the whole call rather than rolling back the sent set: definitions outside interfaces went to the stream at once, so a rollback alone would send them twice. `_nextId` is restored too, so a failed call leaves no gap in the IDs.
 - **2026-12-26 (S4)**: One counter for value and type levels, as the decoder's `_depth`; `MaxDepth` stays internal (no public option, as the decoder has none).
@@ -388,6 +389,12 @@ _(empty — all phases complete)_
 - Verified: `dotnet test` 299 passed / 0 failed / 0 skipped, including all 17 go_verify tests; snippet markers audited (16 start/end pairs, no duplicate topics; all referenced from docs/ and all docs references resolve)
 - Partial / blocked: none
 - Next session: CI/CD pipeline setup or NuGet package prep
+
+### 2026-12-26 (Session 16)
+- **Summary of changes:** v0.2.1. A fresh-install smoke test found that `Gob.Decode<Point>(Gob.Encode(new Point { X = 3, Y = 4 }))` threw `InvalidCastException`: encoding a `[GobStruct]` type needs no registration, decoding needed `Register<T>`. `Decode<T>` (and `Gob.Decode<T>`, `TryDecode<T>`) now creates a top-level struct as `T` when no registration claims it.
+- Completed: `e591944` (the fix: `GobDecoder.Decode<T>`, `DecodeIntoTypeTests`, the AOT smoke app decoding Go fixtures with no `Register`, README and docs), and this commit (v0.2.1: version files, install snippets, CHANGELOG, PROGRESS).
+- Verified: `dotnet test GobDotNet.slnx` 894 passed / 0 failed / 1 skipped; `GOBDOTNET_AOT_SMOKE=1` passes (the app decodes `struct_simple` and `struct_nested` with no `Register` call, and go_verify reads them back as Go's own); doc-example checks pass; warnings as before.
+- Partial / blocked: none. Not pushed or tagged.
 
 ### 2026-12-26 (Session 15)
 - **Summary of changes:** the round-4 rulings for gobdotnet (`judge_ports4.md`), in the judge's order: D13, S1, S10, S4/D2, S2, S5, D9, D10, D4, D11, D12, D7, S13, D15 (with S6), S3, S7, S8, S9, S11, S12, T13 docs, then a performance fix and the PRD. Every fix started with a failing test, the hunter's repro where there was one; every wire change has a go_verify round trip.
