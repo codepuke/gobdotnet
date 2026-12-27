@@ -475,11 +475,11 @@ public partial class DurationRangeTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     [Trait("Category", "GoVerify")]
     public void GoVerify_TheLargestDuration()
     {
-        Skip.IfNot(GoVerifyTests.GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoVerifyTests.GoAvailable(), "go not on PATH");
         var schema = new GobSchema("EventDuration", ("Name", GobFieldType.String), ("Timeout", GobFieldType.Duration));
         var result = GoVerifyTests.RunGoVerify("struct_duration", Gob.Encode(new Dictionary<string, object?>
             { ["Name"] = "max", ["Timeout"] = TimeSpan.FromTicks(long.MaxValue / 100) }, schema));

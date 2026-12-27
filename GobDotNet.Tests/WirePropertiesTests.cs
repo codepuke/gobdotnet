@@ -55,7 +55,7 @@ namespace Test {
         var (output, run) = GeneratorRun.Run(IndexerSource);
 
         Assert.Empty(run.Diagnostics);
-        Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
         var type = GeneratorRun.Load(output).GetType("Test.IndexerGenerated")!;
         using var _ = GobReflection.OffForTest();
         Assert.Equal(["A"], GobSchema.For(type).Fields.Select(f => f.Name));
@@ -184,7 +184,8 @@ namespace Test {
     }
 }");
         Assert.Empty(run.Diagnostics);
-        Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error));
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error));
         var type = GeneratorRun.Load(output).GetType("Test.X")!;
         var reflected = GobSchema.For<ExternalDerivedReflected>().Fields.Select(f => f.Name).ToList();
         using var _ = GobReflection.OffForTest();
@@ -203,7 +204,8 @@ namespace Test {
     public partial class R : B { public long N { get; set; } }
 }");
         Assert.Empty(run.Diagnostics);
-        Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error));
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error));
     }
 
     public class Base { public long Id { get; set; } }

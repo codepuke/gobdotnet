@@ -83,14 +83,16 @@ public partial class DocExamplesTests
     public void TypeDeclarations_Compile(string file, int line)
     {
         string code = Block(file, line);
-        var members = CSharpSyntaxTree.ParseText(code).GetCompilationUnitRoot().Members;
+        var cancel = TestContext.Current.CancellationToken;
+        var members = CSharpSyntaxTree.ParseText(code, cancellationToken: cancel).GetCompilationUnitRoot(cancel).Members;
 
         // C# wants a program's statements before its type declarations.
         int firstType = members.IndexOf(m => m is BaseTypeDeclarationSyntax);
         Assert.False(members.Skip(firstType).Any(m => m is GlobalStatementSyntax),
             $"{file}:{line} has statements after a type declaration (CS8803 in a program).");
 
-        var usings = CSharpSyntaxTree.ParseText(code).GetCompilationUnitRoot().Usings.Select(u => u.ToFullString());
+        var usings = CSharpSyntaxTree.ParseText(code, cancellationToken: cancel).GetCompilationUnitRoot(cancel)
+            .Usings.Select(u => u.ToFullString());
         string declarations = "using GobDotNet;\n" + string.Join("", usings)
             + string.Join("\n", TypeDeclarations(code).Select(d => d.ToFullString()));
         AssertCompiles(declarations, OutputKind.DynamicallyLinkedLibrary, $"{file}:{line}");

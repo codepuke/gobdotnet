@@ -253,7 +253,7 @@ namespace Test {
         var (output, run) = RunGenerator(AccessorSource);
 
         Assert.Empty(run.Diagnostics);
-        var problems = output.GetDiagnostics()
+        var problems = output.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(d => d.Severity == DiagnosticSeverity.Error
                 || (d.Severity == DiagnosticSeverity.Warning
                     && d.Location.SourceTree?.FilePath.EndsWith(".GobDotNet.g.cs") == true))
@@ -266,7 +266,7 @@ namespace Test {
     {
         var (output, _) = RunGenerator(AccessorSource);
         using var image = new MemoryStream();
-        Assert.True(output.Emit(image).Success);
+        Assert.True(output.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
 
         var context = new System.Runtime.Loader.AssemblyLoadContext("accessor-generator-test", isCollectible: true);
         try
@@ -393,7 +393,8 @@ namespace Test {
     public void Generator_EmitsTheDeclarationsOwnKeyword(string file, string header)
     {
         var (_, run) = RunGenerator(KindsSource);
-        string text = run.GeneratedTrees.Single(t => t.FilePath.EndsWith(file + ".GobDotNet.g.cs")).GetText().ToString();
+        string text = run.GeneratedTrees.Single(t => t.FilePath.EndsWith(file + ".GobDotNet.g.cs"))
+            .GetText(TestContext.Current.CancellationToken).ToString();
         Assert.Contains(header, text);
     }
 
@@ -404,7 +405,7 @@ namespace Test {
 
         Assert.Equal(14, run.GeneratedTrees.Length);
         Assert.Empty(run.Diagnostics);
-        Assert.Empty(output.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning));
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity >= DiagnosticSeverity.Warning));
     }
 
     [Fact]
@@ -412,7 +413,7 @@ namespace Test {
     {
         var (output, _) = RunGenerator(KindsSource);
         using var image = new MemoryStream();
-        Assert.True(output.Emit(image).Success);
+        Assert.True(output.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
 
         var context = new System.Runtime.Loader.AssemblyLoadContext("kinds-generator-test", isCollectible: true);
         try
@@ -485,7 +486,7 @@ namespace Test {
         var (output, run) = RunGenerator(RecursiveSource);
 
         Assert.Equal(4, run.GeneratedTrees.Length);
-        var problems = output.GetDiagnostics()
+        var problems = output.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(d => d.Severity == DiagnosticSeverity.Error
                 || (d.Severity == DiagnosticSeverity.Warning
                     && d.Location.SourceTree?.FilePath.EndsWith(".GobDotNet.g.cs") == true))
@@ -499,7 +500,7 @@ namespace Test {
         var (_, run) = RunGenerator(RecursiveSource);
         string node = run.GeneratedTrees
             .Single(t => t.FilePath.EndsWith("Test.Node.GobDotNet.g.cs"))
-            .GetText().ToString();
+            .GetText(TestContext.Current.CancellationToken).ToString();
 
         Assert.Contains("lock (global::GobDotNet.GobSchema.GeneratedSchemaLock)", node);
         Assert.Contains("__gobSchemaBuilding = schema;", node);
@@ -515,7 +516,7 @@ namespace Test {
     {
         var (output, _) = RunGenerator(RecursiveSource);
         using var image = new MemoryStream();
-        var emitted = output.Emit(image);
+        var emitted = output.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
 
         var context = new System.Runtime.Loader.AssemblyLoadContext("recursive-generator-test", isCollectible: true);

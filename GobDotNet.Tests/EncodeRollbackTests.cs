@@ -87,11 +87,11 @@ public class EncodeRollbackTests
         Assert.Equal(Write(fail: false), Write(fail: true));
     }
 
-    [SkippableFact]
+    [Fact]
     [Trait("Category", "GoVerify")]
     public void GoVerify_StreamAfterAFailedEncode()
     {
-        Skip.IfNot(GoVerifyTests.GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoVerifyTests.GoAvailable(), "go not on PATH");
 
         var result = GoVerifyTests.RunGoVerify("interface_wrapped", FailedThenLeaf(out _, out _));
 

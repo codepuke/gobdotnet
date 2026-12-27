@@ -71,11 +71,11 @@ public class EmptyCollectionTests
         Assert.Empty(Assert.IsType<Dictionary<object, object?>>(value["N"]));
     }
 
-    [SkippableFact]
+    [Fact]
     [Trait("Category", "GoVerify")]
     public void GoVerify_EmptyMap_StaysNonNil_NullIsNil()
     {
-        Skip.IfNot(GoVerifyTests.GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoVerifyTests.GoAvailable(), "go not on PATH");
 
         var result = GoVerifyTests.RunGoVerify("has_map", Gob.Encode(new Dictionary<string, object?>
             { ["M"] = new Dictionary<string, long>(), ["N"] = null, ["X"] = 1L }, HasMap));
@@ -84,11 +84,11 @@ public class EmptyCollectionTests
         Assert.True(result.GetProperty("NNil").GetBoolean());
     }
 
-    [SkippableFact]
+    [Fact]
     [Trait("Category", "GoVerify")]
     public void GoVerify_DecodedEmptyMap_ReencodesNonNil()
     {
-        Skip.IfNot(GoVerifyTests.GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoVerifyTests.GoAvailable(), "go not on PATH");
 
         // Go's HasMap{M: map[string]int{}, N: nil}: both decode to empty maps, and both
         // go back as empty maps, so Go reads a non-nil M (and a non-nil N, the safe way

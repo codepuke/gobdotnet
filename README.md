@@ -731,7 +731,7 @@ cd GobDotNet.Tests && go run ./go_verify struct_simple < testdata/struct_simple.
 ```
 GobDotNet/                   Library (net10.0, no external deps)
 GobDotNet.SourceGenerators/  [GobStruct] → compile-time schema, reader, factory (netstandard2.0)
-GobDotNet.Tests/             xUnit + FsCheck + Go cross-validation
+GobDotNet.Tests/             xUnit v3 + FsCheck + Go cross-validation
 GobDotNet.Benchmarks/        BenchmarkDotNet vs. Newtonsoft.Json
 GobDotNet.AotSmoke/          NativeAOT and trimmed smoke app (GOBDOTNET_AOT_SMOKE=1 runs it)
 ```

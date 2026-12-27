@@ -157,13 +157,13 @@ public partial class DecodeIntoTypeTests
         public long X { get; set; }
     }
 
-    [SkippableTheory]
+    [Theory]
     [Trait("Category", "GoVerify")]
     [InlineData("struct_simple")]
     [InlineData("struct_nested")]
     public void GoVerify_GoFixture_StraightIntoAGeneratedClass(string fixture)
     {
-        Skip.IfNot(GoVerifyTests.GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoVerifyTests.GoAvailable(), "go not on PATH");
 
         // No Register call, and no reflection, as a NativeAOT app runs.
         byte[] original = Fixture(fixture);

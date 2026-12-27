@@ -119,11 +119,11 @@ public partial class ByteListTests
         Assert.Equal([4], dec2.Decode<NestedReflected>().ByName["a"]);
     }
 
-    [SkippableFact]
+    [Fact]
     [Trait("Category", "GoVerify")]
     public void GoVerify_ByteLists_ReachGoAsBytes()
     {
-        Skip.IfNot(GoVerifyTests.GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoVerifyTests.GoAvailable(), "go not on PATH");
 
         var stream = new MemoryStream();
         var enc = new GobEncoder(stream);

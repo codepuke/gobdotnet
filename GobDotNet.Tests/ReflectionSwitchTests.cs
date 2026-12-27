@@ -28,9 +28,9 @@ public class ReflectionSwitchTests
     }
 #pragma warning restore GOB001
 
-    private static void AssertNamesTheType<T>(Exception ex, string typeName)
+    private static void AssertNamesTheType<T>(Exception? thrown, string typeName) where T : Exception
     {
-        Assert.IsType<T>(ex);
+        var ex = Assert.IsType<T>(thrown);
         Assert.Contains(typeName, ex.Message);
         Assert.Contains("GobDotNet.Reflection.IsEnabled", ex.Message);
         Assert.Contains("Declare it partial so the source generator emits its accessors", ex.Message);

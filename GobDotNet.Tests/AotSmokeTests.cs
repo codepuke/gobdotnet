@@ -16,12 +16,12 @@ public class AotSmokeTests
     private static readonly string[] Fixtures =
         ["struct_simple", "struct_mixed", "struct_nested", "recursive_type", "struct_event", "nested_slice_of_structs"];
 
-    [SkippableFact]
+    [Fact]
     public void SmokeApp_NativeAotAndTrimmed_PassEveryCheck_AndGoReadsWhatTheyWrite()
     {
-        Skip.IfNot(Environment.GetEnvironmentVariable("GOBDOTNET_AOT_SMOKE") == "1",
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("GOBDOTNET_AOT_SMOKE") == "1",
             "set GOBDOTNET_AOT_SMOKE=1 to publish and run the AOT smoke app");
-        Skip.IfNot(GoVerifyTests.GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoVerifyTests.GoAvailable(), "go not on PATH");
 
         string root = RepositoryRoot();
         string work = Path.Combine(Path.GetTempPath(), "gobdotnet-aot-smoke-" + Guid.NewGuid().ToString("N"));

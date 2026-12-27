@@ -75,68 +75,68 @@ public class GoVerifyTests
 
     // ── Scalar tests ────────────────────────────────────────────────────────
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_Int_Positive()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var value = RunGoVerify("scalar_int_positive", Gob.Encode(42L));
         Assert.Equal(42, value.GetInt64());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_Int_Negative()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var value = RunGoVerify("scalar_int_negative", Gob.Encode(-42L));
         Assert.Equal(-42, value.GetInt64());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_Int_Zero()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var value = RunGoVerify("scalar_int_zero", Gob.Encode(0L));
         Assert.Equal(0, value.GetInt64());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_Bool_True()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var value = RunGoVerify("scalar_bool_true", Gob.Encode(true));
         Assert.True(value.GetBoolean());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_Bool_False()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var value = RunGoVerify("scalar_bool_false", Gob.Encode(false));
         Assert.False(value.GetBoolean());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_String()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var value = RunGoVerify("scalar_string", Gob.Encode("hello"));
         Assert.Equal("hello", value.GetString());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_String_Empty()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var value = RunGoVerify("scalar_string_empty", Gob.Encode(""));
         Assert.Equal("", value.GetString());
     }
 
     // ── Struct tests ─────────────────────────────────────────────────────────
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_Struct_Simple()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var schema = new GobSchema("Point",
             ("X", GobFieldType.Int),
             ("Y", GobFieldType.Int));
@@ -148,10 +148,10 @@ public class GoVerifyTests
         Assert.Equal(2, value.GetProperty("Y").GetInt64());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_Struct_ZeroFields()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var schema = new GobSchema("PartialStruct",
             ("Name", GobFieldType.String),
             ("Value", GobFieldType.Int),
@@ -165,10 +165,10 @@ public class GoVerifyTests
         Assert.Equal(0, value.GetProperty("Value").GetInt64());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_Struct_Mixed()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var schema = new GobSchema("MixedStruct",
             ("Name", GobFieldType.String),
             ("Age", GobFieldType.Int),
@@ -188,10 +188,10 @@ public class GoVerifyTests
         Assert.Equal(true, value.GetProperty("Active").GetBoolean());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_Struct_Nested()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var pointSchema = new GobSchema("Point",
             ("X", GobFieldType.Int),
             ("Y", GobFieldType.Int));
@@ -212,10 +212,10 @@ public class GoVerifyTests
 
     // ── Collection tests ─────────────────────────────────────────────────────
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_SliceInt()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var encoded = Gob.Encode(new List<long> { 1L, 2L, 3L });
         var value = RunGoVerify("slice_int", encoded);
         Assert.Equal(JsonValueKind.Array, value.ValueKind);
@@ -225,20 +225,20 @@ public class GoVerifyTests
         Assert.Equal(3, value[2].GetInt64());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_SliceEmpty()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var encoded = Gob.Encode(new List<long>());
         var value = RunGoVerify("slice_empty", encoded);
         Assert.Equal(JsonValueKind.Array, value.ValueKind);
         Assert.Equal(0, value.GetArrayLength());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_SliceString()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var encoded = Gob.Encode(new List<string> { "hello", "world" });
         var value = RunGoVerify("slice_string", encoded);
         Assert.Equal(JsonValueKind.Array, value.ValueKind);
@@ -248,30 +248,30 @@ public class GoVerifyTests
 
     // ── Codec tests ──────────────────────────────────────────────────────────
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_Time_UTC()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var dto = new DateTimeOffset(2009, 11, 10, 23, 0, 0, TimeSpan.Zero);
         var encoded = Gob.Encode(dto, DefaultCodecs.All);
         var value = RunGoVerify("scalar_time", encoded);
         Assert.Equal(1257894000L, value.GetProperty("unix").GetInt64());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_UUID()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
         var guid = Guid.Parse("6ba7b810-9dad-11d1-80b4-00c04fd430c8");
         var encoded = Gob.Encode(guid, DefaultCodecs.All);
         var value = RunGoVerify("scalar_uuid", encoded);
         Assert.Equal("6ba7b810-9dad-11d1-80b4-00c04fd430c8", value.GetString());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_Interface_Value()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // Go uses "main.Point" as the concrete type name for interface values.
         // The GobObject.GobType is used as the interface type name string in the wire format.
@@ -314,10 +314,10 @@ public class GoVerifyTests
         Assert.Equal(x, e.GetProperty("X").GetInt64());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_NestedInterface_TwoLevels()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         var data = EncodeAll(Outer(Inner(Leaf(1)), "a"), Outer(Inner(Leaf(2)), "b"), Outer(null, "c"));
 
@@ -333,10 +333,10 @@ public class GoVerifyTests
         Assert.Equal(JsonValueKind.Null, values[2].GetProperty("I").ValueKind);
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_NestedInterface_ThreeLevels()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         var data = EncodeAll(Outer(Mid(Inner(Leaf(5))), "x"), Outer(Mid(Inner(Leaf(6))), "y"));
 
@@ -353,10 +353,10 @@ public class GoVerifyTests
         Assert.Equal("y", values[1].GetProperty("Tail").GetString());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_NestedInterface_HoldingSliceAndMapOfInterfaces()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         var data = EncodeAll(Outer(Bag(10), "first"), Outer(Bag(20), "second"));
 
@@ -377,10 +377,10 @@ public class GoVerifyTests
         Assert.Equal("second", values[1].GetProperty("Tail").GetString());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_TopLevelSliceOfInterfaces()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         var data = Gob.Encode(new List<object> { Leaf(1), Leaf(2), Inner(Leaf(3)) });
 
@@ -391,10 +391,10 @@ public class GoVerifyTests
         AssertLeaf(items[2].GetProperty("J"), 3);
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_TypeSentAtTopLevel_ThenInAnInterface()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // Point's definition goes out with the first value; the interface in the
         // second must refer to it rather than define it again.
@@ -417,10 +417,10 @@ public class GoVerifyTests
         Assert.Equal(4, point.GetProperty("Y").GetInt64());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_InterfaceInsideNestedStruct_KeepsLaterFields()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         var data = EncodeAll(Wrapper(Outer(Inner(Leaf(7)), "in"), "after"));
 
@@ -431,10 +431,10 @@ public class GoVerifyTests
         Assert.Equal("after", w.GetProperty("After").GetString());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_RecursiveClass_LinkedList()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // A [GobStruct] class with a property of its own type, by both schema paths.
         foreach (var data in new[]
@@ -451,10 +451,10 @@ public class GoVerifyTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_MutuallyRecursiveClasses()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         foreach (var data in new[]
         {
@@ -475,10 +475,10 @@ public class GoVerifyTests
 
     // ── Nil interface map keys ──────────────────────────────────────────────
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_GobNilMapKey_IsANilInterfaceKeyInGo()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         var data = Gob.Encode(new Dictionary<object, long> { [GobNil.Value] = 1, [GobNilTests.Point(1, 2)] = 2 });
 
@@ -487,10 +487,10 @@ public class GoVerifyTests
         Assert.Equal(2, map.GetProperty("{1 2}").GetInt64());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_NilAndStringMapKeys()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // map[any]int{nil: 1, "a": 2}, and the fixture Go wrote, decoded and re-encoded.
         var data = Gob.Encode(new Dictionary<object, long>
@@ -514,10 +514,10 @@ public class GoVerifyTests
 
     // ── Non-struct interface values ──────────────────────────────────────────
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_GobInterface_EveryKindOfConcreteType()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         var point = GobInterfaceTests.PointSchema;
         var stream = new MemoryStream();
@@ -575,12 +575,12 @@ public class GoVerifyTests
 
     // ── Interface names: decoded from Go, re-encoded ─────────────────────────
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("interface_point_slice")]
     [InlineData("interface_pointer_name")]
     public void GoVerify_StructsFromInterfaces_ReencodeUnderTheirGoNames(string fixture)
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // Go's []any{Point{...}}, sent as "main.Point" (gob.Register(Point{})) or as
         // "*main.Point" (gob.Register(&Point{})), decoded and encoded again: each
@@ -599,10 +599,10 @@ public class GoVerifyTests
             AssertSameJson(Normalize(sidecar.GetProperty("value")[i]), Normalize(result[i].GetProperty("value")));
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_GobStructInAnInterface_UnderTheRegisteredName()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // A [GobStruct("Point")] class goes into an interface under the name given to
         // Register; without it, Go has no "Point" registered and refuses the stream.
@@ -622,12 +622,12 @@ public class GoVerifyTests
         Assert.Contains("name not registered for interface: \"Point\"", unregistered.Message);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void GoVerify_UnnamedMarshalers_DecodedAndReencoded(bool codecs)
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // Marshaler values Go sent without a type name stay GobEncoded, with or
         // without codecs, and go back as they came.
@@ -642,10 +642,10 @@ public class GoVerifyTests
 
     // ── Struct types Go sends unnamed ────────────────────────────────────────
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_UnnamedStructTypes_DecodedAndReencoded()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // Go's TwoMaps{MA map[string]A2; MB map[string]B2} sends A2 and B2 with an
         // empty name; re-encoded, each keeps a type ID of its own.
@@ -658,14 +658,14 @@ public class GoVerifyTests
 
     // ── Array fields ─────────────────────────────────────────────────────────
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("array_pointer_nil")]
     [InlineData("array_pointer_zero")]
     [InlineData("array_value_zero")]
     [InlineData("array_field")]
     public void GoVerify_ArrayFields_DecodedAndReencoded(string fixture)
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // An absent *[3]int (null) goes back absent, and Go reads a nil pointer; a
         // sent array, zero or not, goes back with its three elements, with no schema
@@ -679,11 +679,11 @@ public class GoVerifyTests
 
     // ── Top-level values with their Go type ─────────────────────────────────
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(TypedEncodeTests.GoCollections), MemberType = typeof(TypedEncodeTests))]
     public void GoVerify_TopLevelCollections_ReencodedWithTheirType(string fixture, GobFieldType type)
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // Go's top-level [3]int, []int and map[string]int decode to object?[],
         // List<object?> and Dictionary<object, object?>; given their type, they go back
@@ -697,10 +697,10 @@ public class GoVerifyTests
 
     // ── Collection types that contain themselves ────────────────────────────
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_SelfReferentialCollections_InStructFields()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // Go's SelfRef{S; M; A; N}, decoded and encoded again, and the same value from
         // the lazy descriptors built in C#.
@@ -717,10 +717,10 @@ public class GoVerifyTests
             AssertSameJson(Normalize(SidecarValue("self_ref_fields")), Normalize(RunGoVerify("self_ref_fields", data)));
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_SelfReferentialCollections_AtTheTopLevel()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // Go's top-level S, M and A, decoded and encoded again with their types.
         var dec = new GobDecoder(new MemoryStream(Fixture("self_ref_toplevel")));
@@ -761,11 +761,11 @@ public class GoVerifyTests
         { "samename_twins_iface", "interface_wrapped", false },
     };
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(WrappedStreams))]
     public void GoVerify_WrappedInterfaces_ReencodeAsGoSentThem(string fixture, string verifyCase, bool codecs)
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // Every value of the stream, decoded with WrapInterfaces and encoded again by
         // one encoder, reads in Go exactly as the stream Go wrote does: the same
@@ -792,22 +792,22 @@ public class GoVerifyTests
         AssertSameJson(Normalize(expected), Normalize(result));
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("interface_wrapped")]
     [InlineData("interface_any_keys")]
     [InlineData("interface_toplevel_point")]
     public void GoVerify_WrappedInterfaceFixtures_MatchTheirSidecars(string fixture)
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // The sidecars say what Go wrote; go_verify reads the fixture the same way.
         AssertSameJson(Normalize(SidecarValue(fixture)), Normalize(RunGoVerify(fixture, Fixture(fixture))));
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_SelfReferentialCollections_InInterfaces()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // []any{S, M, A}, registered as main.S, main.M and main.A, decoded with
         // WrapInterfaces and encoded again: Go reads its own types back.
@@ -832,11 +832,11 @@ public class GoVerifyTests
         "nested_slice_of_structs", "nested_map_of_structs",
     };
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(GeneratedTypeFixtures))]
     public void GoVerify_GeneratedTypes_DecodeAndReencode_WithReflectionOff(string fixture)
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // Go's values decoded into partial [GobStruct] types (a record struct, a
         // positional record, init-only properties, a recursive class, codec types) and
@@ -896,14 +896,14 @@ public class GoVerifyTests
         _ => e,
     };
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("struct_event", false)]
     [InlineData("struct_event", true)]
     [InlineData("time_unrepresentable", false)]
     [InlineData("time_unrepresentable", true)]
     public void GoVerify_MarshalerFields_DecodedAndReencoded(string fixture, bool codecs)
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         // Go's Event{Name string; At time.Time; ID uuid.UUID}, decoded and encoded again,
         // with the default codecs (DateTimeOffset and Guid, or GobEncoded for a time
@@ -917,10 +917,10 @@ public class GoVerifyTests
         AssertSameJson(Normalize(MarshalerTests.Sidecar(fixture)), Normalize(result));
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_TopLevelGobEncoded()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         var time = Gob.Decode<GobEncoded>(File.ReadAllBytes(
             Path.Combine(AppContext.BaseDirectory, "testdata", "scalar_time.gob")));
@@ -929,10 +929,10 @@ public class GoVerifyTests
         Assert.Equal(1257894000L, result.GetProperty("unix").GetInt64());
     }
 
-    [SkippableFact]
+    [Fact]
     public void GoVerify_RecursiveType_DecodedAndReencoded()
     {
-        Skip.IfNot(GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoAvailable(), "go not on PATH");
 
         var node = Gob.Decode<GobObject>(File.ReadAllBytes(
             Path.Combine(AppContext.BaseDirectory, "testdata", "recursive_type.gob")));

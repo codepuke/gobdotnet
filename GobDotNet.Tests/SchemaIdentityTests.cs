@@ -154,11 +154,11 @@ public class SchemaIdentityTests
 
     // ── Go reads what gobdotnet writes ──────────────────────────────────────
 
-    [SkippableFact]
+    [Fact]
     [Trait("Category", "GoVerify")]
     public void GoVerify_SameNamedClasses()
     {
-        Skip.IfNot(GoVerifyTests.GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoVerifyTests.GoAvailable(), "go not on PATH");
 
         var result = GoVerifyTests.RunGoVerify("samename_pair",
             Gob.Encode(new SamePairClass { A = new NsA.Pair { X = 1, Y = 2 }, B = new NsB.Pair { Y = 3, X = 4 } }));
@@ -167,13 +167,13 @@ public class SchemaIdentityTests
         Assert.Equal(3, result.GetProperty("B").GetProperty("Y").GetInt64());
     }
 
-    [SkippableTheory]
+    [Theory]
     [Trait("Category", "GoVerify")]
     [InlineData("Point")]
     [InlineData("")]
     public void GoVerify_OneGoType_ReachesAMapThroughOneTypeId(string name)
     {
-        Skip.IfNot(GoVerifyTests.GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoVerifyTests.GoAvailable(), "go not on PATH");
 
         // The key's and the value's schemas are two equal objects, as a schema built
         // per call gives. Go refuses map[Point]Point whose key and value are two IDs.
@@ -188,11 +188,11 @@ public class SchemaIdentityTests
         Assert.Equal(3, result.GetProperty("M").GetProperty("{1 2}").GetProperty("X").GetInt64());
     }
 
-    [SkippableFact]
+    [Fact]
     [Trait("Category", "GoVerify")]
     public void GoVerify_EqualRecursiveSchemas_BuiltTwice()
     {
-        Skip.IfNot(GoVerifyTests.GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoVerifyTests.GoAvailable(), "go not on PATH");
 
         static GobSchema Node()
         {

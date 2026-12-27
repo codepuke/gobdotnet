@@ -105,11 +105,11 @@ public partial class TopLevelEncodeTests
         Assert.Throws<GobEncodeException>(() => Gob.Encode(new GobInterface("[2]int", GobFieldType.ArrayOf(GobFieldType.Int, 2), null)));
     }
 
-    [SkippableFact]
+    [Fact]
     [Trait("Category", "GoVerify")]
     public void GoVerify_NilInterfaces_DecodedAndReencoded()
     {
-        Skip.IfNot(GoVerifyTests.GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoVerifyTests.GoAvailable(), "go not on PATH");
 
         // Go's []any{nil, 1}, map[string]any{"a": nil}, map[any]int{nil: 1} and a
         // top-level nil interface, decoded with WrapInterfaces and encoded again.
@@ -129,11 +129,11 @@ public partial class TopLevelEncodeTests
         Assert.EndsWith("03100000", Convert.ToHexString(stream.ToArray()));
     }
 
-    [SkippableFact]
+    [Fact]
     [Trait("Category", "GoVerify")]
     public void GoVerify_TopLevelNilInterface()
     {
-        Skip.IfNot(GoVerifyTests.GoAvailable(), "go not on PATH");
+        Assert.SkipUnless(GoVerifyTests.GoAvailable(), "go not on PATH");
 
         var result = GoVerifyTests.RunGoVerify("interface_toplevel_point", Gob.Encode<object?>(null));
         Assert.Equal("<nil>", result.GetProperty("type").GetString());
