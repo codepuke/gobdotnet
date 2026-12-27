@@ -31,7 +31,7 @@ public class GoVerifyTests
         }
     }
 
-    private static bool GoAvailable()
+    internal static bool GoAvailable()
     {
         try
         {
@@ -46,7 +46,7 @@ public class GoVerifyTests
         catch { return false; }
     }
 
-    private static JsonElement RunGoVerify(string testName, byte[] gobBytes)
+    internal static JsonElement RunGoVerify(string testName, byte[] gobBytes)
     {
         var psi = new ProcessStartInfo("go", "run ./go_verify " + testName)
         {
