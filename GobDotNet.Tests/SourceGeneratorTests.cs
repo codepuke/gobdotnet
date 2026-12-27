@@ -179,6 +179,159 @@ namespace Test {
         Assert.Contains(diags, d => d.Id == "GOB004");
     }
 
+    [Theory]
+    [InlineData("public partial class C { public C(long other) { } public long X { get; set; } }")]
+    [InlineData("public partial class C { public C(long x) { } public C(long x, long y) { } public long X { get; set; } public long Y { get; set; } }")]
+    [InlineData("public partial class C { public C(string x) { } public long X { get; set; } }")]
+    [InlineData("public partial class C { private C() { } public long X { get; } }")]
+    [InlineData("public partial struct C { public C(long other) { } public long X { get; set; } }")]
+    public void Diagnostic_GOB005_FiresForATypeWithNoUsableConstructor(string declaration)
+    {
+        var diags = CompileAndGetGeneratorDiagnostics($"using GobDotNet; namespace Test {{ [GobStruct(\"C\")] {declaration} }}");
+        var gob005 = Assert.Single(diags, d => d.Id == "GOB005");
+        Assert.Equal(DiagnosticSeverity.Warning, gob005.Severity);
+        Assert.Contains("can be encoded, not decoded into", gob005.GetMessage());
+    }
+
+    [Theory]
+    [InlineData("public partial class C { public long X { get; set; } }")]
+    [InlineData("public partial class C { public C() { } public C(long x) { } public long X { get; set; } }")]
+    [InlineData("public partial class C { private C() { } public C(long x) { X = x; } public long X { get; } }")]
+    [InlineData("public partial struct C { public long X { get; set; } }")]
+    [InlineData("public readonly partial struct C { public C(long x) { X = x; } public long X { get; } }")]
+    [InlineData("public partial record C(long X, string Name);")]
+    [InlineData("public readonly partial record struct C(long X);")]
+    [InlineData("public partial class C { public long X { get; init; } public required string Name { get; set; } }")]
+    public void Diagnostic_GOB005_DoesNotFireForAConstructibleType(string declaration)
+    {
+        var diags = CompileAndGetGeneratorDiagnostics($"using GobDotNet; namespace Test {{ [GobStruct(\"C\")] {declaration} }}");
+        Assert.DoesNotContain(diags, d => d.Id == "GOB005");
+    }
+
+    // Shapes whose accessors stretch the generated code: a keyword as a property
+    // name, required and init-only members, parameter defaults, privately nested
+    // types, nullable element types, and a member that is required but not on the wire.
+    private const string AccessorSource = @"
+#nullable enable
+using System.Collections.Generic;
+using GobDotNet;
+namespace Test {
+    [GobStruct(""Keywords"")]
+    public partial class Keywords { public long @class { get; set; } public string @event { get; init; } = ""e""; }
+
+    [GobStruct(""Req"")]
+    public partial class Req
+    {
+        public required string Name { get; init; }
+        public long N { get; init; } = 7;
+        [GobField(Ignore = true)] public required long Hidden { get; set; }
+    }
+
+    [GobStruct(""Defaults"")]
+    public partial record Defaults(string S = ""dflt"", long L = -3, double D = 2.5, bool B = true, string? Null = null);
+
+    public partial class Outer
+    {
+        private partial struct Mid
+        {
+            [GobStruct(""Deep"")]
+            private partial record Deep(long X) { public List<string?>? Tags { get; set; } }
+
+            internal static System.Type DeepType => typeof(Deep);
+        }
+
+        public static System.Type DeepType => Mid.DeepType;
+    }
+
+    [GobStruct(""Graph"")]
+    public partial class Graph { public Dictionary<string, List<Graph>> Edges { get; set; } = new(); public Graph[]? Roots { get; set; } }
+}";
+
+    [Fact]
+    public void Generator_Accessors_CompileCleanly()
+    {
+        var (output, run) = RunGenerator(AccessorSource);
+
+        Assert.Empty(run.Diagnostics);
+        var problems = output.GetDiagnostics()
+            .Where(d => d.Severity == DiagnosticSeverity.Error
+                || (d.Severity == DiagnosticSeverity.Warning
+                    && d.Location.SourceTree?.FilePath.EndsWith(".GobDotNet.g.cs") == true))
+            .ToList();
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void Generator_Accessors_RegisterAndRoundTrip_WithReflectionOff()
+    {
+        var (output, _) = RunGenerator(AccessorSource);
+        using var image = new MemoryStream();
+        Assert.True(output.Emit(image).Success);
+
+        var context = new System.Runtime.Loader.AssemblyLoadContext("accessor-generator-test", isCollectible: true);
+        try
+        {
+            image.Position = 0;
+            var assembly = context.LoadFromStream(image);
+            // No code of the assembly has run, so its module initializer has not either:
+            // the registry runs it on the first miss.
+            var deep = (Type)assembly.GetType("Test.Outer")!.GetProperty("DeepType")!.GetValue(null)!;
+            using var _ = GobReflection.OffForTest();
+            Assert.True(GobGenerated.TryGet(deep, out var entry));
+            Assert.Equal("Deep", entry.Schema.Name);
+
+            // A record whose missing fields take its parameters' defaults.
+            var defaults = DecodeInto(assembly.GetType("Test.Defaults")!, "Defaults",
+                Gob.Encode(new Dictionary<string, object?> { ["L"] = 5L }, new GobSchema("Defaults", ("L", GobFieldType.Int))));
+            Assert.Equal("Defaults { S = dflt, L = 5, D = 2.5, B = True, Null =  }", defaults.ToString());
+
+            // Keyword properties; a required member not on the wire is left default.
+            var keywords = DecodeInto(assembly.GetType("Test.Keywords")!, "Keywords",
+                Gob.Encode(new Dictionary<string, object?> { ["class"] = 1L }, new GobSchema("Keywords", ("class", GobFieldType.Int))));
+            Assert.Equal(1L, keywords.GetType().GetProperty("class")!.GetValue(keywords));
+            Assert.Equal("e", keywords.GetType().GetProperty("event")!.GetValue(keywords));
+
+            var req = DecodeInto(assembly.GetType("Test.Req")!, "Req",
+                Gob.Encode(new Dictionary<string, object?> { ["Name"] = "r" }, new GobSchema("Req", ("Name", GobFieldType.String))));
+            Assert.Equal(("r", 7L, 0L), ((string)req.GetType().GetProperty("Name")!.GetValue(req)!,
+                (long)req.GetType().GetProperty("N")!.GetValue(req)!, (long)req.GetType().GetProperty("Hidden")!.GetValue(req)!));
+
+            // A graph of itself through a dictionary of lists and an array.
+            var graphType = assembly.GetType("Test.Graph")!;
+            var leaf = Activator.CreateInstance(graphType)!;
+            var root = Activator.CreateInstance(graphType)!;
+            var edges = (System.Collections.IDictionary)graphType.GetProperty("Edges")!.GetValue(root)!;
+            var list = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(graphType))!;
+            list.Add(leaf);
+            edges["to"] = list;
+            var bytes = EncodeAs(graphType, root);
+            var back = DecodeInto(graphType, "Graph", bytes);
+            var backEdges = (System.Collections.IDictionary)graphType.GetProperty("Edges")!.GetValue(back)!;
+            Assert.Single((System.Collections.IList)backEdges["to"]!);
+            Assert.Equal(bytes, EncodeAs(graphType, back));
+        }
+        finally
+        {
+            context.Unload();
+        }
+
+        // Encode<T> with T the loaded type: an instance typed object is not encoded as a struct.
+        static byte[] EncodeAs(Type type, object value)
+        {
+            var stream = new MemoryStream();
+            typeof(GobEncoder).GetMethods().Single(m => m.Name == nameof(GobEncoder.Encode) && m.IsGenericMethodDefinition)
+                .MakeGenericMethod(type).Invoke(new GobEncoder(stream), [value]);
+            return stream.ToArray();
+        }
+
+        static object DecodeInto(Type type, string goName, byte[] bytes)
+        {
+            var dec = new GobDecoder(new MemoryStream(bytes));
+            typeof(GobDecoder).GetMethod(nameof(GobDecoder.Register))!.MakeGenericMethod(type).Invoke(dec, [goName]);
+            return dec.Decode()!;
+        }
+    }
+
     // ── The declaration's own keyword ─────────────────────────────────────────
 
     // A class, struct, record and record struct, each at the top level and nested

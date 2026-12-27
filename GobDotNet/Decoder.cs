@@ -147,7 +147,18 @@ public sealed class GobDecoder
             _typeRegistry[id] = null;
     }
 
-    public void Register<T>(string goTypeName) where T : class, new()
+    /// <summary>
+    /// Decodes every value of the Go struct type named <paramref name="goTypeName"/> on
+    /// the wire (its bare name, <c>Point</c>) into a <typeparamref name="T"/>, setting
+    /// each property from the field of the same Go name. A <c>partial</c>
+    /// <c>[GobStruct]</c> type is created by its source-generated factory, with no
+    /// reflection; any other type by reflection, which trimmed and NativeAOT apps turn
+    /// off. The type needs a public parameterless constructor, or one public
+    /// constructor whose parameters all match its properties by name and type (a
+    /// positional record); decoding into any other type throws
+    /// <see cref="GobDecodeException"/>.
+    /// </summary>
+    public void Register<T>(string goTypeName)
     {
         ArgumentNullException.ThrowIfNull(goTypeName);
         lock (_lock) _typeMap[goTypeName] = typeof(T);
@@ -416,7 +427,7 @@ public sealed class GobDecoder
 
         string typeName = wt.Common.Name;
         if (_typeMap.TryGetValue(typeName, out var csType))
-            return Poco.Create(csType,
+            return GobGenerated.Create(csType,
                 fields.Select((v, i) => new KeyValuePair<string, object?>(template.Index.Names[i], v)),
                 _codecs.Values);
 

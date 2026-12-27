@@ -32,6 +32,17 @@ public sealed class GobStructGenerator : IIncrementalGenerator
         "[GobStruct] cannot be applied to abstract class or interface '{0}'",
         "GobDotNet", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor GOB005 = new(
+        "GOB005", "GobStruct type cannot be decoded into",
+        "[GobStruct] type '{0}' can be encoded, not decoded into: it has no public parameterless constructor, " +
+        "and no single public constructor whose parameters all match its properties by name and type",
+        "GobDotNet", DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    // Types written in generated code with their nullable annotations, so assigning a
+    // converted value to a property of type List<string?> draws no warning.
+    private static readonly SymbolDisplayFormat TypeFormat = SymbolDisplayFormat.FullyQualifiedFormat
+        .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var provider = context.SyntaxProvider
@@ -63,12 +74,38 @@ public sealed class GobStructGenerator : IIncrementalGenerator
         public List<FieldInfo> Fields = new();
         public Location Location = Location.None;
         public List<(DiagnosticDescriptor, Location, object?[])> Diagnostics = new();
+        // Whether the type registers its accessors from a module initializer: not when
+        // it, or a type containing it, is generic. A generic type stays on reflection.
+        public bool Registers;
+        // The type's name as written inside it, and its containing types' names.
+        public string Name = "";
+        public List<string> ContainingNames = new();
+        // How a factory builds it: Parameterless, Constructor, or null (GOB005).
+        public string? Construction;
+        public List<ArgumentInfo> Arguments = new();
+        // Required members, which every object creation must set.
+        public List<string> RequiredMembers = new();
     }
 
     private sealed class FieldInfo
     {
         public string GoName = "";
         public string FieldTypeExpr = "";  // e.g. "global::GobDotNet.GobFieldType.Int"
+        public string PropertyName = "";   // as written in C#: "X", or "@class"
+        public string PropertyLabel = "";  // as named in messages: "X", or "class"
+        public string TypeName = "";       // e.g. "global::System.Collections.Generic.List<string?>"
+        public string Converter = "";      // e.g. "global::GobDotNet.GobGenerated.Value<long>"
+        public Setter Setter;
+        public bool Required;
+        public bool ViaConstructor;
+    }
+
+    private enum Setter { None, Set, Init }
+
+    private sealed class ArgumentInfo
+    {
+        public int Field;               // the schema field index the parameter takes
+        public string Default = "";     // the value when the field is missing or nil
     }
 
     // ── Collection phase ──────────────────────────────────────────────────────
@@ -87,6 +124,9 @@ public sealed class GobStructGenerator : IIncrementalGenerator
         var info = new ClassInfo
         {
             Type = typeSymbol,
+            Name = Escape(typeSymbol.Name),
+            ContainingNames = containing.Select(c => Escape(c.Name)).ToList(),
+            Registers = typeSymbol.Arity == 0 && containing.All(c => c.Arity == 0),
             Location = ctx.TargetNode.GetLocation(),
             Declaration = Declaration(typeSymbol),
             HintName = HintName(typeSymbol),
@@ -144,6 +184,7 @@ public sealed class GobStructGenerator : IIncrementalGenerator
             props = props.OrderBy(p => p.Locations.FirstOrDefault()?.SourceSpan.Start ?? 0).ToList();
 
         // Map each property to a FieldInfo
+        var wireProps = new List<IPropertySymbol>();
         foreach (var prop in props)
         {
             ct.ThrowIfCancellationRequested();
@@ -154,11 +195,122 @@ public sealed class GobStructGenerator : IIncrementalGenerator
                     new object[] { typeSymbol.Name, prop.Name, prop.Type.ToDisplayString() }));
                 continue;
             }
-            info.Fields.Add(new FieldInfo { GoName = goName, FieldTypeExpr = ftExpr });
+            wireProps.Add(prop);
+            info.Fields.Add(new FieldInfo
+            {
+                GoName = goName,
+                FieldTypeExpr = ftExpr,
+                PropertyName = Escape(prop.Name),
+                PropertyLabel = prop.Name,
+                TypeName = prop.Type.ToDisplayString(TypeFormat),
+                Converter = Converter(prop.Type),
+                Setter = prop.SetMethod is null ? Setter.None : prop.SetMethod.IsInitOnly ? Setter.Init : Setter.Set,
+                Required = prop.IsRequired,
+            });
         }
+
+        // Required members not on the wire still have to be set to create the type.
+        foreach (var member in typeSymbol.GetMembers())
+        {
+            bool required = member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true };
+            if (required && !wireProps.Any(p => SymbolEqualityComparer.Default.Equals(p, member)))
+                info.RequiredMembers.Add(Escape(member.Name));
+        }
+
+        PlanConstruction(info, typeSymbol, wireProps);
+        if (info.Construction is null)
+            info.Diagnostics.Add((GOB005, info.Location, new object[] { typeSymbol.Name }));
 
         return info;
     }
+
+    /// <summary>
+    /// How the factory creates the type, as the reflection path does: with a public
+    /// parameterless constructor (a struct always has one, unless it declares
+    /// constructors with parameters and none without), or else with the one public
+    /// constructor whose parameters each match a wire property by name, case ignored,
+    /// and type, as a positional record's do. Otherwise the type cannot be decoded
+    /// into: GOB005.
+    /// </summary>
+    private static void PlanConstruction(ClassInfo info, INamedTypeSymbol type, List<IPropertySymbol> wireProps)
+    {
+        // Roslyn lists a struct's implicit parameterless constructor; reflection does not.
+        var constructors = type.InstanceConstructors
+            .Where(c => c.DeclaredAccessibility == Accessibility.Public)
+            .Where(c => !(type.IsValueType && c.IsImplicitlyDeclared && c.Parameters.Length == 0))
+            .ToList();
+        bool parameterless = constructors.Any(c => c.Parameters.Length == 0);
+        var withParameters = constructors.Where(c => c.Parameters.Length > 0).ToList();
+        if (parameterless || (type.IsValueType && withParameters.Count == 0))
+        {
+            info.Construction = "Parameterless";
+            return;
+        }
+        if (constructors.Count != 1 || withParameters.Count != 1) return;
+
+        var arguments = new List<ArgumentInfo>();
+        foreach (var parameter in withParameters[0].Parameters)
+        {
+            var matches = wireProps
+                .Select((p, i) => (Property: p, Index: i))
+                .Where(m => string.Equals(m.Property.Name, parameter.Name, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (matches.Count != 1 || parameter.RefKind != RefKind.None
+                || !SymbolEqualityComparer.Default.Equals(matches[0].Property.Type, parameter.Type))
+                return;
+            info.Fields[matches[0].Index].ViaConstructor = true;
+            arguments.Add(new ArgumentInfo { Field = matches[0].Index, Default = DefaultValue(parameter) });
+        }
+        info.Construction = "Constructor";
+        info.Arguments = arguments;
+    }
+
+    /// <summary>A parameter's default value as C#: its declared default, or <c>default!</c>.</summary>
+    private static string DefaultValue(IParameterSymbol parameter)
+    {
+        if (!parameter.HasExplicitDefaultValue || parameter.ExplicitDefaultValue is null) return "default!";
+        string type = parameter.Type.ToDisplayString(TypeFormat);
+        return parameter.ExplicitDefaultValue switch
+        {
+            string text => SymbolDisplay.FormatLiteral(text, quote: true),
+            bool flag => flag ? "true" : "false",
+            double d when double.IsNaN(d) || double.IsInfinity(d) => "default!",
+            float f when float.IsNaN(f) || float.IsInfinity(f) => "default!",
+            sbyte or byte or short or ushort or int or uint or long or ulong or float or double =>
+                $"({type})({SymbolDisplay.FormatPrimitive(parameter.ExplicitDefaultValue, quoteStrings: false, useHexadecimalNumbers: false)})",
+            _ => "default!",
+        };
+    }
+
+    /// <summary>
+    /// The conversion a factory applies to a decoded value for a property of
+    /// <paramref name="type"/>: a <c>GobGenerated</c> method, or a lambda over them
+    /// for a collection.
+    /// </summary>
+    private static string Converter(ITypeSymbol type)
+    {
+        const string helpers = "global::GobDotNet.GobGenerated";
+        string name = type.ToDisplayString(TypeFormat);
+        if (type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte, Rank: 1 })
+            return $"{helpers}.Value<{name}>";
+        if (type is IArrayTypeSymbol array)
+            return $"static (v, c) => {helpers}.Array<{array.ElementType.ToDisplayString(TypeFormat)}>(v, c, {Converter(array.ElementType)})";
+        if (type is INamedTypeSymbol named && named.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic")
+        {
+            if ((named.Name == "List" || named.Name == "IList") && named.TypeArguments.Length == 1)
+                return $"static (v, c) => {helpers}.List<{named.TypeArguments[0].ToDisplayString(TypeFormat)}>(v, c, {Converter(named.TypeArguments[0])})";
+            if (named.Name == "Dictionary" && named.TypeArguments.Length == 2)
+                return $"static (v, c) => {helpers}.Dictionary<{named.TypeArguments[0].ToDisplayString(TypeFormat)}, " +
+                       $"{named.TypeArguments[1].ToDisplayString(TypeFormat)}>(v, c, {Converter(named.TypeArguments[0])}, " +
+                       $"{Converter(named.TypeArguments[1])})";
+        }
+        if (type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "GobDotNet.GobStructAttribute"))
+            return $"{helpers}.Struct<{name}>";
+        return $"{helpers}.Value<{name}>";
+    }
+
+    private static string Escape(string name) =>
+        SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
 
     // ── Source production phase ───────────────────────────────────────────────
 
@@ -175,6 +327,8 @@ public sealed class GobStructGenerator : IIncrementalGenerator
         var sb = new StringBuilder();
         sb.AppendLine("// <auto-generated/>");
         sb.AppendLine("#nullable enable");
+        sb.AppendLine("// A library's types register their accessors with a module initializer too.");
+        sb.AppendLine("#pragma warning disable CA2255");
         sb.AppendLine();
 
         bool hasNamespace = !string.IsNullOrEmpty(info.Namespace);
@@ -188,12 +342,23 @@ public sealed class GobStructGenerator : IIncrementalGenerator
         }
 
         // Wrap in any containing types (each must be partial in user code), each
-        // declared with its own keyword and type parameters.
-        foreach (var outerDeclaration in info.ContainingDeclarations)
+        // declared with its own keyword and type parameters. A nested type registers
+        // through them: the outermost type's module initializer calls down the chain,
+        // since a module initializer must be reachable from the whole module and a
+        // type nested privately is not.
+        for (int level = 0; level < info.ContainingDeclarations.Count; level++)
         {
             string ind = Indent(depth);
-            sb.AppendLine($"{ind}{outerDeclaration}");
+            sb.AppendLine($"{ind}{info.ContainingDeclarations[level]}");
             sb.AppendLine($"{ind}{{");
+            if (info.Registers)
+            {
+                string child = level + 1 < info.ContainingNames.Count ? info.ContainingNames[level + 1] : info.Name;
+                if (level == 0)
+                    sb.AppendLine($"{ind}    [global::System.Runtime.CompilerServices.ModuleInitializer]");
+                sb.AppendLine($"{ind}    internal static void {ChainName(info, level)}() => {child}.{ChainName(info, level + 1)}();");
+                sb.AppendLine();
+            }
             depth++;
         }
 
@@ -204,6 +369,11 @@ public sealed class GobStructGenerator : IIncrementalGenerator
         AppendSchemaProperty(sb, indent + "    ", info);
         sb.AppendLine();
         sb.AppendLine($"{indent}    static global::GobDotNet.GobSchema global::GobDotNet.IGobStructGenerated.Schema => __GobSchema;");
+        if (info.Registers)
+        {
+            sb.AppendLine();
+            AppendAccessors(sb, indent + "    ", info);
+        }
         sb.AppendLine($"{indent}}}");
 
         // Close containing types
@@ -224,6 +394,109 @@ public sealed class GobStructGenerator : IIncrementalGenerator
             ? $"{containingPart}{info.HintName}.GobDotNet.g.cs"
             : $"{info.Namespace}.{containingPart}{info.HintName}.GobDotNet.g.cs";
         spc.AddSource(hintName, sb.ToString());
+    }
+
+    /// <summary>
+    /// The registration method at <paramref name="level"/> of the containing chain:
+    /// <c>__GobRegister</c> in the type itself, and in each containing type a name
+    /// unique to the path down to it, <c>__GobRegister_Mid_Inner</c>.
+    /// </summary>
+    private static string ChainName(ClassInfo info, int level)
+    {
+        int depth = info.ContainingHintNames.Count;
+        if (level >= depth) return "__GobRegister";
+        var below = info.ContainingHintNames.Skip(level + 1).Append(info.HintName);
+        return "__GobRegister_" + string.Join("_", below);
+    }
+
+    /// <summary>
+    /// Emits the type's reader, factory and registration: <c>__GobRead</c> returns the
+    /// property at a schema field index; <c>__GobCreate</c> builds an instance from
+    /// decoded fields, converting each value as the reflection path does and leaving a
+    /// property whose field is missing or nil as the constructor set it;
+    /// <c>__GobRegister</c> hands both to the library's registry.
+    /// </summary>
+    private static void AppendAccessors(StringBuilder sb, string indent, ClassInfo info)
+    {
+        string self = info.Name;
+        const string values = "global::GobDotNet.GobFieldValues";
+
+        sb.AppendLine($"{indent}private static object? __GobRead({self} __o, int __i) => __i switch");
+        sb.AppendLine($"{indent}{{");
+        for (int i = 0; i < info.Fields.Count; i++)
+            sb.AppendLine($"{indent}    {i} => __o.{info.Fields[i].PropertyName},");
+        sb.AppendLine($"{indent}    _ => null,");
+        sb.AppendLine($"{indent}}};");
+        sb.AppendLine();
+
+        if (info.Construction is not null)
+        {
+            string Get(int i) => $"__f.Get<{info.Fields[i].TypeName}>({i}, {info.Fields[i].Converter})";
+
+            sb.AppendLine($"{indent}private static {self} __GobCreate({values} __f)");
+            sb.AppendLine($"{indent}{{");
+            var arguments = new List<string>();
+            for (int a = 0; a < info.Arguments.Count; a++)
+            {
+                var argument = info.Arguments[a];
+                sb.AppendLine($"{indent}    var __a{a} = __f.Has({argument.Field}) ? {Get(argument.Field)} : {argument.Default};");
+                arguments.Add($"__a{a}");
+            }
+            string creation = $"new {self}({string.Join(", ", arguments)})";
+
+            // Required members and init-only properties are set in the object
+            // initializer. One whose field is missing or nil keeps the value a fresh
+            // instance has (its initializer's), or default for a required member.
+            var initialized = info.Fields.Select((f, i) => (Field: f, Index: i))
+                .Where(x => !x.Field.ViaConstructor && (x.Field.Required || x.Field.Setter == Setter.Init))
+                .ToList();
+            bool needsDefaults = initialized.Any(x => !x.Field.Required);
+            var requiredDefaults = info.Fields.Where(f => f.Required && !f.ViaConstructor).Select(f => f.PropertyName)
+                .Concat(info.RequiredMembers)
+                .Select(name => $"{name} = default!")
+                .ToList();
+            if (needsDefaults)
+            {
+                string defaults = requiredDefaults.Count == 0 ? creation : $"{creation} {{ {string.Join(", ", requiredDefaults)} }}";
+                sb.AppendLine($"{indent}    {self}? __d = null;");
+                sb.AppendLine($"{indent}    {self} __Defaults() => {defaults};");
+            }
+
+            var inits = initialized
+                .Select(x => x.Field.Required
+                    ? $"{x.Field.PropertyName} = __f.Has({x.Index}) ? {Get(x.Index)} : default!"
+                    : $"{x.Field.PropertyName} = __f.Has({x.Index}) ? {Get(x.Index)} : (__d ??= __Defaults()).{x.Field.PropertyName}")
+                .Concat(info.RequiredMembers.Select(name => $"{name} = default!"))
+                .ToList();
+            if (inits.Count == 0)
+            {
+                sb.AppendLine($"{indent}    var __o = {creation};");
+            }
+            else
+            {
+                sb.AppendLine($"{indent}    var __o = {creation}");
+                sb.AppendLine($"{indent}    {{");
+                foreach (var init in inits)
+                    sb.AppendLine($"{indent}        {init},");
+                sb.AppendLine($"{indent}    }};");
+            }
+            for (int i = 0; i < info.Fields.Count; i++)
+            {
+                var f = info.Fields[i];
+                if (f.Setter == Setter.Set && !f.Required && !f.ViaConstructor)
+                    sb.AppendLine($"{indent}    if (__f.Has({i})) __o.{f.PropertyName} = {Get(i)};");
+            }
+            sb.AppendLine($"{indent}    return __o;");
+            sb.AppendLine($"{indent}}}");
+            sb.AppendLine();
+        }
+
+        string create = info.Construction is null ? "null" : "__GobCreate";
+        string names = string.Join(", ", info.Fields.Select(f => SymbolDisplay.FormatLiteral(f.PropertyLabel, quote: true)));
+        if (info.ContainingDeclarations.Count == 0)
+            sb.AppendLine($"{indent}[global::System.Runtime.CompilerServices.ModuleInitializer]");
+        sb.AppendLine($"{indent}internal static void __GobRegister() =>");
+        sb.AppendLine($"{indent}    global::GobDotNet.GobGenerated.Register<{self}>(static () => __GobSchema, __GobRead, {create}, new string[] {{ {names} }});");
     }
 
     /// <summary>

@@ -152,6 +152,8 @@ public sealed class GobSchema
     public static GobSchema For(Type t)
     {
         ArgumentNullException.ThrowIfNull(t);
+        if (GobGenerated.TryGet(t, out var entry))
+            return entry.Schema;
         if (!GobReflection.IsEnabled || GobReflection.OffForThisThread)
             throw GobReflection.EncodeDisabled(t, "describe");
         return ByReflection(t);
@@ -161,8 +163,9 @@ public sealed class GobSchema
     [RequiresDynamicCode(GobReflection.RequiresDynamicCodeMessage)]
     private static GobSchema ByReflection(Type t)
     {
-        // Source generator path: the __GobSchema property emitted at compile time. A
-        // type that only inherits IGobStructGenerated has none of its own.
+        // A generic partial type is not registered (its module initializer cannot name
+        // every instantiation), but has the __GobSchema property emitted at compile
+        // time. A type that only inherits IGobStructGenerated has none of its own.
         if (typeof(IGobStructGenerated).IsAssignableFrom(t)
             && t.GetProperty("__GobSchema", BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly)
                 ?.GetValue(null) is GobSchema generated)
@@ -680,6 +683,9 @@ internal static class GobFieldTypeHelper
             if (def == typeof(Dictionary<,>))
                 return GobFieldType.MapOf(FromCSharpType(args[0], derived), FromCSharpType(args[1], derived));
         }
+
+        if (GobGenerated.TryGet(t, out var entry))
+            return GobFieldType.StructOf(entry.Schema);
 
         if (t.GetCustomAttribute<GobStructAttribute>() != null)
         {

@@ -816,6 +816,54 @@ public class GoVerifyTests
             AssertSameJson(Normalize(values[i]), Normalize(result[i].GetProperty("value")));
     }
 
+    // ── Generated accessors, with reflection off ─────────────────────────────
+
+    public static TheoryData<string> GeneratedTypeFixtures => new()
+    {
+        "struct_simple", "struct_mixed", "struct_nested", "recursive_type", "struct_event",
+        "nested_slice_of_structs", "nested_map_of_structs",
+    };
+
+    [SkippableTheory]
+    [MemberData(nameof(GeneratedTypeFixtures))]
+    public void GoVerify_GeneratedTypes_DecodeAndReencode_WithReflectionOff(string fixture)
+    {
+        Skip.IfNot(GoAvailable(), "go not on PATH");
+
+        // Go's values decoded into partial [GobStruct] types (a record struct, a
+        // positional record, init-only properties, a recursive class, codec types) and
+        // encoded again, all through generated accessors, as a NativeAOT app does: Go
+        // reads them back as it reads its own stream.
+        byte[] original = Fixture(fixture);
+        byte[] again;
+        using (GobReflection.OffForTest())
+        {
+            again = fixture switch
+            {
+                "struct_simple" => Gob.Encode(GeneratedAccessorsTests.DecodeAs<GeneratedShapes.GoPoint>(original, "Point")),
+                "struct_mixed" => Gob.Encode(GeneratedAccessorsTests.DecodeAs<GeneratedShapes.GoMixed>(original, "MixedStruct")),
+                "struct_nested" => Gob.Encode(GeneratedAccessorsTests.DecodeAs<GeneratedShapes.GoNested>(original, "NestedStruct")),
+                "recursive_type" => Gob.Encode(GeneratedAccessorsTests.DecodeAs<GeneratedShapes.GoNode>(original, "Node")),
+                "struct_event" => Gob.Encode(
+                    GeneratedAccessorsTests.DecodeAs<GeneratedShapes.GoEvent>(original, "Event", DefaultCodecs.All), DefaultCodecs.All),
+                "nested_slice_of_structs" => Gob.Encode(
+                    ((List<object?>)DecodeWithPoint(original)).Cast<GeneratedShapes.GoPoint>().ToList()),
+                "nested_map_of_structs" => Gob.Encode(
+                    ((Dictionary<object, object?>)DecodeWithPoint(original)).ToDictionary(kv => (string)kv.Key, kv => (GeneratedShapes.GoPoint)kv.Value!)),
+                _ => throw new ArgumentOutOfRangeException(nameof(fixture)),
+            };
+        }
+
+        AssertSameJson(Normalize(RunGoVerify(fixture, original)), Normalize(RunGoVerify(fixture, again)));
+
+        static object DecodeWithPoint(byte[] data)
+        {
+            var dec = new GobDecoder(new MemoryStream(data));
+            dec.Register<GeneratedShapes.GoPoint>("Point");
+            return dec.Decode()!;
+        }
+    }
+
     private static byte[] Fixture(string name) =>
         File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", name + ".gob"));
 

@@ -21,9 +21,22 @@ internal static class Poco
 {
     private static readonly ConcurrentDictionary<Type, Dictionary<string, PropertyInfo>> s_properties = new();
 
-    /// <summary>Reads an instance's fields by Go name, or throws if the reflection path is off.</summary>
+    /// <summary>
+    /// Why a type cannot be decoded into: GOB005's reason, given by the generated path
+    /// and the reflection path alike.
+    /// </summary>
+    internal const string NotConstructible =
+        "it has no public parameterless constructor, and no single public constructor whose parameters all " +
+        "match its properties by name and type. It can be encoded, not decoded into.";
+
+    /// <summary>
+    /// Reads an instance's fields by Go name: through its generated reader, or else by
+    /// reflection, which throws when the reflection path is off.
+    /// </summary>
     internal static Func<string, object?> GetterFor(object instance)
     {
+        if (GobGenerated.TryGet(instance.GetType(), out var entry))
+            return entry.Reader(instance);
         if (!GobReflection.IsEnabled || GobReflection.OffForThisThread)
             throw GobReflection.EncodeDisabled(instance.GetType());
         return FieldGetter(instance);
@@ -61,42 +74,106 @@ internal static class Poco
     }
 
     /// <summary>
+    /// How a type is constructed for decoding: with its public parameterless
+    /// constructor (a struct with no public constructor has one), or else its one
+    /// public constructor, whose parameters each match a wire property by name, case
+    /// ignored, and type. <see cref="Unconstructible"/> says why neither applies.
+    /// </summary>
+    private sealed record ConstructionPlan(
+        ConstructorInfo? Constructor, (ParameterInfo Parameter, string GoName, PropertyInfo Property)[] Arguments,
+        string? Unconstructible);
+
+    private static readonly ConcurrentDictionary<Type, ConstructionPlan> s_plans = new();
+
+    [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
+    private static ConstructionPlan PlanFor(Type type) => s_plans.GetOrAdd(type, static t =>
+    {
+        var none = new ConstructionPlan(null, [], null);
+        var constructors = t.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
+        if (constructors.Any(c => c.GetParameters().Length == 0) || (t.IsValueType && constructors.Length == 0))
+            return none;
+        if (constructors.Length == 1)
+        {
+            var wire = GobFieldTypeHelper.GobProperties(t);
+            var arguments = new List<(ParameterInfo, string, PropertyInfo)>();
+            foreach (var parameter in constructors[0].GetParameters())
+            {
+                var matches = wire.Where(w => string.Equals(w.Property.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (matches.Count != 1 || matches[0].Property.PropertyType != parameter.ParameterType || parameter.ParameterType.IsByRef)
+                    break;
+                arguments.Add((parameter, matches[0].Name, matches[0].Property));
+            }
+            if (arguments.Count == constructors[0].GetParameters().Length)
+                return new ConstructionPlan(constructors[0], [.. arguments], null);
+        }
+        return none with { Unconstructible = NotConstructible };
+    });
+
+    /// <summary>
     /// Creates an instance of <paramref name="type"/> and sets each property from the
     /// decoded field of the same Go name. A field the class has no property for is
-    /// skipped, as Go skips fields its struct lacks, and so is a nil value. A value
-    /// that cannot become its property's type is a <see cref="GobDecodeException"/>
-    /// naming the property and both types. <paramref name="codecs"/> are the
-    /// decoder's, for marshaled values (see <see cref="TryDecodeMarshaled"/>).
+    /// skipped, as Go skips fields its struct lacks, and so is a nil value. A type with
+    /// no public parameterless constructor is built with its one public constructor
+    /// whose parameters match its properties (a positional record): a parameter whose
+    /// field is missing or nil gets its default value. A value that cannot become its
+    /// property's type is a <see cref="GobDecodeException"/> naming the property and
+    /// both types. <paramref name="codecs"/> are the decoder's, for marshaled values
+    /// (see <see cref="TryDecodeMarshaled"/>).
     /// </summary>
     [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
     [RequiresDynamicCode(GobReflection.RequiresDynamicCodeMessage)]
     internal static object Populate(Type type, IEnumerable<KeyValuePair<string, object?>> fields,
         IReadOnlyCollection<IGobCodec> codecs)
     {
+        var plan = PlanFor(type);
+        if (plan.Unconstructible is { } reason)
+            throw new GobDecodeException($"Cannot decode into {Describe(type)}: {reason}");
+
+        var decoded = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var (name, value) in fields) decoded[name] = value;
+
         object instance;
-        try
+        HashSet<PropertyInfo>? viaConstructor = null;
+        if (plan.Constructor is null)
         {
             instance = Activator.CreateInstance(type)
                 ?? throw new GobDecodeException($"Cannot create an instance of {Describe(type)}.");
         }
-        catch (MissingMethodException ex)
+        else
         {
-            throw new GobDecodeException($"Cannot create an instance of {Describe(type)}: it has no public parameterless constructor.", ex);
+            viaConstructor = [];
+            var arguments = new object?[plan.Arguments.Length];
+            for (int i = 0; i < arguments.Length; i++)
+            {
+                var (parameter, goName, property) = plan.Arguments[i];
+                viaConstructor.Add(property);
+                arguments[i] = decoded.TryGetValue(goName, out var value) && value is not null
+                    ? Converted(type, property, goName, value, codecs)
+                    : parameter.HasDefaultValue ? parameter.DefaultValue : null;
+            }
+            instance = plan.Constructor.Invoke(arguments);
         }
 
         var props = PropertiesByGoName(type);
-        foreach (var (name, value) in fields)
+        foreach (var (name, value) in decoded)
         {
             if (value is null || !props.TryGetValue(name, out var prop) || !prop.CanWrite) continue;
-            if (!TryConvert(value, prop.PropertyType, codecs, out var converted, out string? why))
-                throw new GobDecodeException(
-                    $"Cannot set {Describe(type)}.{prop.Name}, of type {Describe(prop.PropertyType)}, " +
-                    $"from the gob field \"{name}\", which decoded as {Describe(value.GetType())}" +
-                    (why is null ? "." : $": {why}."));
-            prop.SetValue(instance, converted);
+            if (viaConstructor?.Contains(prop) == true) continue;
+            prop.SetValue(instance, Converted(type, prop, name, value, codecs));
         }
         return instance;
     }
+
+    [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
+    [RequiresDynamicCode(GobReflection.RequiresDynamicCodeMessage)]
+    private static object? Converted(Type type, PropertyInfo prop, string name, object value,
+        IReadOnlyCollection<IGobCodec> codecs) =>
+        TryConvert(value, prop.PropertyType, codecs, out var converted, out string? why)
+            ? converted
+            : throw new GobDecodeException(
+                $"Cannot set {Describe(type)}.{prop.Name}, of type {Describe(prop.PropertyType)}, " +
+                $"from the gob field \"{name}\", which decoded as {Describe(value.GetType())}" +
+                (why is null ? "." : $": {why}."));
 
     /// <summary>
     /// Converts a decoded value to <paramref name="target"/>: integers to any integer
@@ -110,6 +187,42 @@ internal static class Poco
     private static bool TryConvert(object? value, Type target, IReadOnlyCollection<IGobCodec> codecs,
         out object? result, out string? why)
     {
+        if (TryConvertValue(value, target, codecs, out result, out why) is bool done)
+            return done;
+
+        // A struct, slice or map, perhaps in an interface value: built by reflection.
+        target = Nullable.GetUnderlyingType(target) ?? target;
+        switch (value)
+        {
+            case GobInterface iface:
+                return TryConvert(iface.Value, target, codecs, out result, out why);
+
+            case GobObject obj when (target.IsClass && !target.IsAbstract) || IsGobStructValueType(target):
+                result = GobGenerated.TryGet(target, out var entry)
+                    ? entry.Create(obj, codecs)
+                    : Populate(target, obj, codecs);
+                return true;
+
+            case IList list when value is List<object?> or object[]:
+                return TryConvertList(list, target, codecs, out result, out why);
+
+            case Dictionary<object, object?> map:
+                return TryConvertMap(map, target, codecs, out result, out why);
+        }
+        return false;
+    }
+
+    private static bool IsGobStructValueType(Type t) =>
+        t.IsValueType && !t.IsPrimitive && !t.IsEnum && GobGenerated.IsGobStruct(t);
+
+    /// <summary>
+    /// The conversions that need no reflection over user types, for the reflection
+    /// path and the generated one alike: null for a struct, slice or map (in an
+    /// interface value or not), which only the caller knows how to build.
+    /// </summary>
+    internal static bool? TryConvertValue(object? value, Type target, IReadOnlyCollection<IGobCodec> codecs,
+        out object? result, out string? why)
+    {
         result = null;
         why = null;
         if (value is null)
@@ -120,13 +233,17 @@ internal static class Poco
             return true;
         }
         if (Nullable.GetUnderlyingType(target) is { } underlying)
-            return TryConvert(value, underlying, codecs, out result, out why);
+            return TryConvertValue(value, underlying, codecs, out result, out why);
 
         switch (value)
         {
             // An interface value decoded with WrapInterfaces: the property wants what it holds.
             case GobInterface iface:
-                return TryConvert(iface.Value, target, codecs, out result, out why);
+                return TryConvertValue(iface.Value, target, codecs, out result, out why);
+
+            case GobObject or Dictionary<object, object?>:
+            case IList when value is List<object?> or object[]:
+                return null;
 
             case long or ulong when IsInteger(target):
                 try
@@ -147,16 +264,6 @@ internal static class Poco
             case double d when target == typeof(float):
                 result = (float)d;
                 return true;
-
-            case GobObject obj when target.IsClass && !target.IsAbstract:
-                result = Populate(target, obj, codecs);
-                return true;
-
-            case IList list when value is List<object?> or object[]:
-                return TryConvertList(list, target, codecs, out result, out why);
-
-            case Dictionary<object, object?> map:
-                return TryConvertMap(map, target, codecs, out result, out why);
 
             case GobEncoded encoded:
                 return TryDecodeMarshaled(encoded, target, codecs, out result, out why, out _);
@@ -312,7 +419,7 @@ internal static class Poco
         || t == typeof(ulong) || t == typeof(uint) || t == typeof(ushort) || t == typeof(byte);
 
     /// <summary>A type's C# name, with generic arguments: <c>List&lt;Int64&gt;</c>.</summary>
-    private static string Describe(Type? t)
+    internal static string Describe(Type? t)
     {
         if (t is null) return "null";
         if (t.IsArray) return Describe(t.GetElementType()) + "[]";

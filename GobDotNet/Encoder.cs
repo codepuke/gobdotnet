@@ -210,9 +210,8 @@ public sealed class GobEncoder
             return;
         }
 
-        // [GobStruct] POCO.
-        var structAttr = declaredType.GetCustomAttribute<GobStructAttribute>();
-        if (structAttr != null && value != null)
+        // [GobStruct] type: source-generated, or read by reflection.
+        if (value != null && GobGenerated.IsGobStruct(declaredType))
         {
             var schema = GobSchema.For(declaredType);
             EncodeStructValue(schema, Poco.GetterFor(value));
@@ -510,7 +509,7 @@ public sealed class GobEncoder
         }
         else
         {
-            if (value.GetType().GetCustomAttribute<GobStructAttribute>() is null)
+            if (!GobGenerated.IsGobStruct(value.GetType()))
                 throw new GobEncodeException(
                     $"Interface value type {value.GetType().Name} has no [GobStruct] attribute. Wrap a " +
                     $"value of any other type in a {nameof(GobInterface)}, which names its Go type.");
