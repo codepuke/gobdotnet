@@ -129,6 +129,10 @@ Reference the generator project as an analyzer; see [Installation](01-installati
                   OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
 ```
 
+The generator is built against Roslyn 5.0, the compiler of the first .NET 10 SDK
+band, so any .NET 10 SDK (10.0.100 or later) runs it. A compiler older than the
+Roslyn a generator was built against reports CS9057 and does not run the generator.
+
 ## Compile-time diagnostics
 
 | Code | Severity | Condition |

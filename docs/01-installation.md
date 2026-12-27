@@ -47,7 +47,10 @@ The library itself takes **no external runtime dependencies**: the BCL only.
 
 ## Requirements
 
-- .NET 10 or later.
+- .NET 10 or later. Any .NET 10 SDK runs the source generator, from 10.0.100 on:
+  it is built against Roslyn 5.0, the compiler of the first .NET 10 SDK band. (A
+  compiler older than the Roslyn a generator was built against reports CS9057 and
+  does not run it.)
 - Go on `PATH` only if you want to run the cross-validation test suite; it is not
   needed to use the library.
 

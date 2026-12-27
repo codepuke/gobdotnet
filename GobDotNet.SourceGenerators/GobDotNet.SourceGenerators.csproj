@@ -16,7 +16,15 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.3.0" PrivateAssets="all" />
+    <!--
+      Pinned low on purpose: do not raise it. A compiler loads a generator only if the
+      generator was built against the same or an older Roslyn than its own; otherwise
+      it reports CS9057 and the generator does not run. 5.0.0 is the Roslyn of the first
+      .NET 10 SDK band (10.0.1xx), so every .NET 10 SDK runs the generator. Raise it only
+      to use a newer Roslyn API, and then raise the documented minimum SDK with it.
+      GobDotNet.Tests runs the generator under the newest Roslyn.
+    -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" PrivateAssets="all" />
   </ItemGroup>
 
 </Project>

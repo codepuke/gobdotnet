@@ -354,7 +354,7 @@ var decoded = Gob.Decode<GobObject>(encoded);
 
 ## Source Generator
 
-The `GobDotNet.SourceGenerators` project is an incremental Roslyn source generator that runs at compile time on any `partial` type decorated with `[GobStruct]`: a `class`, `struct`, `record` or `record struct`, generic or not, nested in other `partial` types or not. The generated part repeats the declaration's own keyword.
+The `GobDotNet.SourceGenerators` project is an incremental Roslyn source generator that runs at compile time on any `partial` type decorated with `[GobStruct]`: a `class`, `struct`, `record` or `record struct`, generic or not, nested in other `partial` types or not. The generated part repeats the declaration's own keyword. It is built against Roslyn 5.0, the compiler of the first .NET 10 SDK band, so any .NET 10 SDK (10.0.100 or later) runs it.
 
 **What it generates** for each eligible type: a `GobSchema` derived from property declaration order (reliable, unlike `MetadataToken` ordering from reflection), built on first use, cached, and exposed through `IGobStructGenerated.Schema`; a reader the encoder calls for each property; a factory the decoder calls to create the type; and a `[ModuleInitializer]` that registers them. A type that refers to itself (`Node? Next`) or to another type that refers back gets a schema that refers to itself: the schema is made visible to its own type before its fields are filled in, under one lock shared by every generated type.
 
