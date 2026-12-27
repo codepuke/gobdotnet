@@ -12,6 +12,19 @@ collection types that contain themselves. Install it the same way, at tag
 
 ### Breaking changes
 
+- **Inherited properties are wire fields on the source-generated path too**,
+  base-most class first. Adding `partial` to a `[GobStruct]` class used to drop
+  its base classes' properties from the wire with no diagnostic, while
+  reflection kept them. Both paths now list the same properties in the same
+  order: each class's own in declaration order, base-most first, an override
+  in its base property's place (reflection ordered everything by
+  `MetadataToken`). A new error, `GOB006` (`GobEncodeException` on the
+  reflection path), reports a `new` property hiding an inherited one of the
+  same wire name. A property whose getter the type cannot call (a base's
+  private one) is not a field, and one whose setter it cannot call is not set,
+  on both paths; inherited `required` members are set, so the generated code
+  compiles.
+
 - **A value of the wrong C# type for its Go kind throws `GobEncodeException`**,
   where v0.1.0 wrote something else or let a platform exception out: `3.7` in
   an `int` field went out as 4, `"12"` as 12, a `char` as its code, a string

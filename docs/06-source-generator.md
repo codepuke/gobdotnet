@@ -113,7 +113,10 @@ public partial record struct Reading
 ```
 
 Property types map as they do on the reflection path (see
-[Schemas](02-schemas.md)), `DateTimeOffset` and `Guid` included.
+[Schemas](02-schemas.md)), `DateTimeOffset` and `Guid` included, and the same
+properties are fields, in the same order: inherited ones too, base-most class first
+(see [Schemas](02-schemas.md#the-gobstruct-attribute)), whether the base class is in
+the same assembly or another.
 
 ## Enabling it
 
@@ -133,6 +136,7 @@ Reference the generator project as an analyzer; see [Installation](01-installati
 | `GOB003` | Error | Unsupported property type (for example `BigInteger`) |
 | `GOB004` | Error | `[GobStruct]` on an abstract class or an interface |
 | `GOB005` | Warning | `[GobStruct]` type can be encoded, not decoded into: no public parameterless constructor, and no single public constructor whose parameters all match its properties |
+| `GOB006` | Error | Two properties with one wire name: a `new` property hides an inherited one of the same name (or `[GobField(Name)]` repeats one); a Go struct has one field of each name |
 
 `GOB001` is a warning, not an error: a type that is not `partial` falls back to
 reflection and keeps working, except in a trimmed or NativeAOT app (see

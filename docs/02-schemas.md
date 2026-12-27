@@ -42,7 +42,17 @@ property sets `Order`, all of them must, or the generator reports `GOB002`.
 
 The wire fields are the type's public instance properties, less those marked
 `[GobField(Ignore = true)]`. An indexer (`this[int i]`) is never a field: Go has
-nothing like it.
+nothing like it, and nor is a property whose getter the type cannot call (a base
+class's private one); a property whose setter it cannot call is encoded but never
+set. Inherited properties are fields, the source generator's and the reflection
+path's alike, in one order: the base-most class's first, then each derived class's,
+each class's in declaration order. An override takes its base property's place, and
+is read through the most derived accessor, with the `[GobField]` of the property it
+overrides unless it has its own. `[GobField(Order = N)]`, all or none, spans the
+whole hierarchy. A `new` property that hides an inherited one of the same wire name
+is an error (`GOB006`, or `GobEncodeException` on the reflection path): a Go struct
+has one field of each name. Go matches fields by name, so the order does not affect
+what Go reads.
 
 ## An explicit `GobSchema`
 

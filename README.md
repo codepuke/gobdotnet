@@ -363,6 +363,7 @@ With it off, encoding such a type throws `GobEncodeException`, and decoding into
 | `GOB003` | Error | Unsupported property type (e.g., `BigInteger`) |
 | `GOB004` | Error | `[GobStruct]` on an abstract class or interface |
 | `GOB005` | Warning | `[GobStruct]` type can be encoded, not decoded into: no public parameterless constructor, and no single public constructor whose parameters all match its properties |
+| `GOB006` | Error | Two properties with one wire name: a `new` property hides an inherited one of the same name (or `[GobField(Name)]` repeats one); a Go struct has one field of each name |
 
 A type that is not `partial` falls back to reflection and keeps working outside trimmed and NativeAOT apps; `GOB001` is a warning, not an error. Suppress it with `#pragma warning disable GOB001` where that is intended.
 

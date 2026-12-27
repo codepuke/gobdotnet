@@ -5,6 +5,7 @@
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
 GOB005 | GobDotNet | Warning | GobStructGenerator: [GobStruct] type can be encoded, not decoded into
+GOB006 | GobDotNet | Error | GobStructGenerator: two properties with one wire name (a new property hiding an inherited one)
 
 ## Release 0.1.0
 

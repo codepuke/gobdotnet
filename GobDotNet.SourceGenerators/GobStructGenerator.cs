@@ -32,6 +32,12 @@ public sealed class GobStructGenerator : IIncrementalGenerator
         "[GobStruct] cannot be applied to abstract class or interface '{0}'",
         "GobDotNet", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor GOB006 = new(
+        "GOB006", "Two properties with one wire name",
+        "[GobStruct] type '{0}' has two properties with the wire name '{1}', since '{2}' hides an inherited property of that name, " +
+        "and a Go struct has one field of each name; rename one with [GobField(Name = ...)] or leave one out with [GobField(Ignore = true)]",
+        "GobDotNet", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor GOB005 = new(
         "GOB005", "GobStruct type cannot be decoded into",
         "[GobStruct] type '{0}' can be encoded, not decoded into: it has no public parameterless constructor, " +
@@ -161,16 +167,16 @@ public sealed class GobStructGenerator : IIncrementalGenerator
             return info;
         }
 
-        // Collect non-ignored public instance properties
-        var props = typeSymbol.GetMembers()
-            .OfType<IPropertySymbol>()
-            .Where(p => p.DeclaredAccessibility == Accessibility.Public
-                && !p.IsStatic
-                && !p.IsIndexer // Go has nothing like an indexer
-                && !IsIgnored(p))
+        // The wire properties, as the reflection path finds them: public instance
+        // properties, inherited ones included, base-most class first and each level in
+        // declaration order, less indexers (Go has nothing like one), properties the
+        // type cannot read, and ignored ones. An override takes its base's place.
+        var compilation = ctx.SemanticModel.Compilation;
+        var props = WireProperties(typeSymbol)
+            .Where(p => compilation.IsSymbolAccessibleWithin(p.GetMethod!, typeSymbol) && !IsIgnored(p))
             .ToList();
 
-        // GOB002: mixed Order usage
+        // GOB002: mixed Order usage, across the whole hierarchy
         int withOrder = props.Count(p => GetOrder(p) > 0);
         if (withOrder > 0 && withOrder < props.Count)
         {
@@ -178,11 +184,22 @@ public sealed class GobStructGenerator : IIncrementalGenerator
             return info;
         }
 
-        // Sort by Order or declaration order (syntax position)
+        // Sort by Order (stable), or keep the hierarchy's declaration order
         if (withOrder > 0)
             props = props.OrderBy(p => GetOrder(p)).ToList();
-        else
-            props = props.OrderBy(p => p.Locations.FirstOrDefault()?.SourceSpan.Start ?? 0).ToList();
+
+        // GOB006: two properties with one wire name, a new one hiding an inherited one
+        var wireNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var prop in props)
+        {
+            string wireName = GetFieldGoName(prop) ?? prop.Name;
+            if (!wireNames.Add(wireName))
+            {
+                info.Diagnostics.Add((GOB006, prop.Locations.FirstOrDefault() ?? info.Location,
+                    new object[] { typeSymbol.Name, wireName, prop.ContainingType.Name + "." + prop.Name }));
+                return info;
+            }
+        }
 
         // Map each property to a FieldInfo
         var wireProps = new List<IPropertySymbol>();
@@ -205,17 +222,25 @@ public sealed class GobStructGenerator : IIncrementalGenerator
                 PropertyLabel = prop.Name,
                 TypeName = prop.Type.ToDisplayString(TypeFormat),
                 Converter = Converter(prop.Type),
-                Setter = prop.SetMethod is null ? Setter.None : prop.SetMethod.IsInitOnly ? Setter.Init : Setter.Set,
+                // A setter the type cannot call (a base's private one) leaves the property get-only.
+                Setter = prop.SetMethod is null || !compilation.IsSymbolAccessibleWithin(prop.SetMethod, typeSymbol)
+                    ? Setter.None
+                    : prop.SetMethod.IsInitOnly ? Setter.Init : Setter.Set,
                 Required = prop.IsRequired,
             });
         }
 
-        // Required members not on the wire still have to be set to create the type.
-        foreach (var member in typeSymbol.GetMembers())
+        // Required members not on the wire, the base classes' included, still have to
+        // be set to create the type.
+        var requiredNames = new HashSet<string>(StringComparer.Ordinal);
+        for (var level = (INamedTypeSymbol?)typeSymbol; level is not null; level = level.BaseType)
         {
-            bool required = member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true };
-            if (required && !wireProps.Any(p => SymbolEqualityComparer.Default.Equals(p, member)))
-                info.RequiredMembers.Add(Escape(member.Name));
+            foreach (var member in level.GetMembers())
+            {
+                bool required = member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true };
+                if (required && !wireProps.Any(p => p.Name == member.Name) && requiredNames.Add(member.Name))
+                    info.RequiredMembers.Add(Escape(member.Name));
+            }
         }
 
         PlanConstruction(info, typeSymbol, wireProps);
@@ -593,10 +618,63 @@ public sealed class GobStructGenerator : IIncrementalGenerator
         return false;
     }
 
+    /// <summary>
+    /// The public instance properties of <paramref name="type"/> and its base classes,
+    /// base-most class first, each level in declaration order (<c>GetMembers()</c>, which
+    /// for a type in another assembly is metadata order, as reflection's), less static
+    /// ones and indexers. An override takes the place of the property it overrides, as
+    /// itself: the most derived accessor, as a call through the base would reach.
+    /// </summary>
+    private static List<IPropertySymbol> WireProperties(INamedTypeSymbol type)
+    {
+        var levels = new List<INamedTypeSymbol>();
+        for (var level = type; level is not null
+             && level.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType);
+             level = level.BaseType)
+            levels.Add(level);
+        levels.Reverse();
+
+        var slots = new List<IPropertySymbol>();
+        var slotOf = new Dictionary<IPropertySymbol, int>(SymbolEqualityComparer.Default);
+        foreach (var level in levels)
+        {
+            foreach (var prop in level.GetMembers().OfType<IPropertySymbol>())
+            {
+                if (prop.DeclaredAccessibility != Accessibility.Public || prop.IsStatic || prop.IsIndexer
+                    || prop.GetMethod is null)
+                    continue;
+                var root = prop;
+                while (root.OverriddenProperty is { } overridden) root = overridden;
+                if (slotOf.TryGetValue(root, out int slot))
+                    slots[slot] = prop;
+                else
+                {
+                    slotOf[root] = slots.Count;
+                    slots.Add(prop);
+                }
+            }
+        }
+        return slots;
+    }
+
+    /// <summary>
+    /// A property's <c>[GobField]</c>: its own, or else the one on the property it
+    /// overrides, as reflection's inherited attributes give.
+    /// </summary>
+    private static AttributeData? GobFieldOf(IPropertySymbol prop)
+    {
+        for (IPropertySymbol? p = prop; p is not null; p = p.OverriddenProperty)
+        {
+            var attr = p.GetAttributes()
+                .FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "GobDotNet.GobFieldAttribute");
+            if (attr is not null) return attr;
+        }
+        return null;
+    }
+
     private static bool IsIgnored(IPropertySymbol prop)
     {
-        var attr = prop.GetAttributes()
-            .FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "GobDotNet.GobFieldAttribute");
+        var attr = GobFieldOf(prop);
         if (attr == null) return false;
         var ignoreArg = attr.NamedArguments.FirstOrDefault(a => a.Key == "Ignore");
         return ignoreArg.Key != null && (bool)(ignoreArg.Value.Value ?? false);
@@ -604,8 +682,7 @@ public sealed class GobStructGenerator : IIncrementalGenerator
 
     private static int GetOrder(IPropertySymbol prop)
     {
-        var attr = prop.GetAttributes()
-            .FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "GobDotNet.GobFieldAttribute");
+        var attr = GobFieldOf(prop);
         if (attr == null) return 0;
         var orderArg = attr.NamedArguments.FirstOrDefault(a => a.Key == "Order");
         return orderArg.Key != null ? (int)(orderArg.Value.Value ?? 0) : 0;
@@ -613,8 +690,7 @@ public sealed class GobStructGenerator : IIncrementalGenerator
 
     private static string? GetFieldGoName(IPropertySymbol prop)
     {
-        var attr = prop.GetAttributes()
-            .FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "GobDotNet.GobFieldAttribute");
+        var attr = GobFieldOf(prop);
         if (attr == null) return null;
         var nameArg = attr.NamedArguments.FirstOrDefault(a => a.Key == "Name");
         return nameArg.Key != null ? (string?)nameArg.Value.Value : null;

@@ -637,31 +637,75 @@ internal static class GobFieldTypeHelper
 {
     /// <summary>
     /// The properties of a <c>[GobStruct]</c> type that go on the wire, in wire order,
-    /// each with its Go field name: public instance properties not marked
-    /// <c>[GobField(Ignore = true)]</c>, ordered by <c>[GobField(Order = N)]</c> when
-    /// given, else by declaration.
+    /// each with its Go field name: public instance properties, inherited ones included,
+    /// whose getter the type can call, less indexers and those marked
+    /// <c>[GobField(Ignore = true)]</c>. Ordered by <c>[GobField(Order = N)]</c> when
+    /// given (all or none, across the whole hierarchy), else base-most class first, then
+    /// each derived level, each level in declaration order. An override takes its base
+    /// property's place, read through the most derived accessor, with the
+    /// <c>[GobField]</c> it inherits; two properties with one wire name (a <c>new</c>
+    /// property hiding an inherited one) are an error. The source generator orders them
+    /// the same way.
     /// </summary>
     [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
     internal static IReadOnlyList<(string Name, PropertyInfo Property)> GobProperties(Type t)
     {
-        var props = t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p.GetIndexParameters().Length == 0) // an indexer is not a field
-            .Where(p => p.GetCustomAttribute<GobFieldAttribute>()?.Ignore != true)
-            .ToArray();
+        var levels = new List<Type>();
+        for (var level = t; level is not null && level != typeof(object) && level != typeof(ValueType); level = level.BaseType)
+            levels.Add(level);
+        levels.Reverse(); // base-most first
 
-        bool anyHaveOrder = props.Any(p => (p.GetCustomAttribute<GobFieldAttribute>()?.Order ?? 0) > 0);
-        bool someHaveOrder = anyHaveOrder && props.Any(p => (p.GetCustomAttribute<GobFieldAttribute>()?.Order ?? 0) == 0);
+        // As t sees them: an inherited private accessor is not visible, and an override
+        // is listed once, as declared by the most derived class.
+        var props = new List<(PropertyInfo Property, GobFieldAttribute? Field, int Level, int Token)>();
+        foreach (var p in t.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (p.GetIndexParameters().Length > 0) continue; // an indexer is not a field
+            if (!Accessible(p.GetMethod, t)) continue;       // nor is a property t cannot read
+            var field = p.GetCustomAttribute<GobFieldAttribute>(); // inherited by an override
+            if (field?.Ignore == true) continue;
+            // Where the property was first declared: an override goes in its base's place.
+            var root = p.GetMethod!.GetBaseDefinition();
+            var rootType = root.DeclaringType!;
+            var declared = rootType.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .FirstOrDefault(d => d.Name == p.Name && d.GetIndexParameters().Length == 0) ?? p;
+            int index = levels.FindIndex(l => l == rootType);
+            props.Add((p, field, index < 0 ? levels.Count : index, declared.MetadataToken));
+        }
+
+        bool anyHaveOrder = props.Any(p => (p.Field?.Order ?? 0) > 0);
+        bool someHaveOrder = anyHaveOrder && props.Any(p => (p.Field?.Order ?? 0) == 0);
         if (someHaveOrder)
             throw new GobEncodeException($"Mixed [GobField(Order=N)] usage on {t.Name}: all or none must specify Order.");
 
         var ordered = anyHaveOrder
-            ? props.OrderBy(p => p.GetCustomAttribute<GobFieldAttribute>()?.Order ?? 0)
-            : props.OrderBy(p => p.MetadataToken);
+            ? props.OrderBy(p => p.Field!.Order)
+            : props.OrderBy(p => p.Level).ThenBy(p => p.Token);
+        var result = ordered.Select(p => (Name: p.Field?.Name ?? p.Property.Name, p.Property)).ToArray();
 
-        return ordered
-            .Select(p => (p.GetCustomAttribute<GobFieldAttribute>()?.Name ?? p.Name, p))
-            .ToArray();
+        var seen = new Dictionary<string, PropertyInfo>(StringComparer.Ordinal);
+        foreach (var (name, prop) in result)
+        {
+            if (seen.TryGetValue(name, out var first))
+                throw new GobEncodeException(
+                    $"[GobStruct] type {t.Name} has two properties with the wire name \"{name}\": " +
+                    $"{prop.DeclaringType!.Name}.{prop.Name} and {first.DeclaringType!.Name}.{first.Name}, one hiding the other. " +
+                    "A Go struct has one field of each name: rename one with [GobField(Name = ...)], or leave one out " +
+                    "with [GobField(Ignore = true)].");
+            seen[name] = prop;
+        }
+        return result;
     }
+
+    /// <summary>Whether the decoder may set the property: its setter exists and <paramref name="t"/> can call it.</summary>
+    internal static bool Settable(PropertyInfo p, Type t) => Accessible(p.SetMethod, t);
+
+    // Whether t's own code could call the accessor: a private one only if t declares it,
+    // an internal one only from t's assembly, as the source generator's code can.
+    private static bool Accessible(MethodInfo? accessor, Type t) => accessor is not null
+        && (accessor.IsPublic || accessor.IsFamily || accessor.IsFamilyOrAssembly
+            || ((accessor.IsAssembly || accessor.IsFamilyAndAssembly) && accessor.DeclaringType!.Assembly == t.Assembly)
+            || (accessor.IsPrivate && accessor.DeclaringType == t));
 
     internal static GobFieldType FromCSharpType(Type t) => FromCSharpType(t, null);
 

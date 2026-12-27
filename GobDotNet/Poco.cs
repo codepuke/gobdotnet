@@ -157,7 +157,7 @@ internal static class Poco
         var props = PropertiesByGoName(type);
         foreach (var (name, value) in decoded)
         {
-            if (value is null || !props.TryGetValue(name, out var prop) || !prop.CanWrite) continue;
+            if (value is null || !props.TryGetValue(name, out var prop) || !GobFieldTypeHelper.Settable(prop, type)) continue;
             if (viaConstructor?.Contains(prop) == true) continue;
             prop.SetValue(instance, Converted(type, prop, name, value, codecs));
         }
