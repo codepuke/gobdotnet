@@ -1,0 +1,63 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Least-privilege default for the GITHUB_TOKEN.
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # The Go programs under GobDotNet.Tests/: go_verify, the Go reader the
+      # encoder tests check gobdotnet's output against, and the fixture generator.
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.x
+          cache-dependency-path: GobDotNet.Tests/go.sum
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l GobDotNet.Tests)
+          if [ -n "$unformatted" ]; then
+            echo "unformatted files:"; echo "$unformatted"; exit 1
+          fi
+
+      - name: Vet
+        run: go -C GobDotNet.Tests vet ./...
+
+      # The generator is deterministic, so regenerating changes no fixture
+      # unless the generator changed without them.
+      - name: Fixtures are current
+        run: |
+          go -C GobDotNet.Tests run generate_testdata.go > /dev/null
+          changed=$(git status --porcelain -- GobDotNet.Tests/testdata)
+          if [ -n "$changed" ]; then
+            echo "regenerating the fixtures changed:"; echo "$changed"; exit 1
+          fi
+
+      # Builds go_verify once, so the first test that runs it does not pay
+      # for the compile.
+      - name: Build go_verify
+        run: go -C GobDotNet.Tests run ./go_verify scalar_int_zero < GobDotNet.Tests/testdata/scalar_int_zero.gob
+
+      # Builds every project, the AOT smoke app included, whose AOT and trim
+      # analyzer warnings are errors. Publishing it runs only with
+      # GOBDOTNET_AOT_SMOKE=1, so not here.
+      - name: Test
+        run: dotnet test GobDotNet.slnx
