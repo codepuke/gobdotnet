@@ -120,7 +120,7 @@ This section is the definitive reference. See also the Go source at `encoding/go
 
 **Struct:** sequence of (unsigned int delta, field value). Delta = 0 terminates. Field indices start from -1, so the first field always sends delta=1.
 
-- Zero-valued fields are **omitted** entirely. The decoder fills omitted fields with their Go zero values.
+- Zero-valued fields are **omitted** entirely. The decoder fills omitted fields with their Go zero values. As Go decides: a slice field is omitted when empty, a map field only when nil (an empty map is sent with count 0, since a receiver may write to it), an array or struct field only when nil. An absent map field decodes to an empty map; an absent marshaler field (a zero value or a nil pointer, which Go omits alike) decodes to null.
 - Field ordering follows the Go struct's **source declaration order**, preserved in the wire type's field list.
 
 ### Top-Level Messages
@@ -1027,9 +1027,10 @@ definitions but before their value, is a `GobDecodeException`.
 
 | Limit | Value | Go |
 |---|---|---|
-| Message length | 1 GiB (`MaxMessageLength`) | 8 GiB on 64-bit (`tooBig`) |
+| Message length | 1 GiB (`MaxMessageLength`); a bad length or a cut frame is fatal, every later call throws | 8 GiB on 64-bit (`tooBig`) |
 | Nesting (structs, collections, interfaces) | 10,000, or less if the thread stack runs short | none; Go's stack grows |
-| Interface name | 1024 bytes | 1024 |
+| Interface name | 1024 bytes; the encoder refuses a longer one | 1024 |
+| Map keys | hashed with a per-process seed; a map whose keys are distinct in Go but equal in .NET is an error | none |
 | Type IDs | must fit in `int` | `int32` |
 | Element counts | must fit in the message; pre-allocation capped by a budget of one element per message byte | "length exceeds input size" |
 | Zero-value budget (struct fields decoded) | 1 Mi (1,048,576) plus 64 per byte of message body, over the decoder's life (`ZeroValueFloor`, `ZeroValueBudget`) | none |
@@ -1097,7 +1098,7 @@ _outerWriter.WriteRaw(payload);
 
 - `int prevFieldIndex = -1;`
 - For each field (by index in schema.Fields):
-  - Get value; if zero-valued → skip.
+  - Get value (a getter's exception becomes `GobEncodeException`); if zero-valued → skip. A value of a C# type its Go kind does not take is `GobEncodeException`, never a conversion (`EncodeValues`); the exception carries the path to the value (`S.Items[1].X`), added by exception filters at each level.
   - `int delta = fieldIndex - prevFieldIndex;`
   - Write delta as uint; write field value; `prevFieldIndex = fieldIndex`.
 - Write terminator `0x00`.
