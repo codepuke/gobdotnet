@@ -1,3 +1,11 @@
+## Release 0.2.0
+
+### New Rules
+
+Rule ID | Category | Severity | Notes
+--------|----------|----------|-------
+GOB005 | GobDotNet | Warning | GobStructGenerator: [GobStruct] type can be encoded, not decoded into
+
 ## Release 0.1.0
 
 ### New Rules

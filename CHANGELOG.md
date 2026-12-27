@@ -4,6 +4,118 @@ All notable changes to gobdotnet are tracked here. The format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v0.2.0
+
+NativeAOT and trimming, interface values that keep their Go names, and
+collection types that contain themselves. Install it the same way, at tag
+`v0.2.0`.
+
+### Breaking changes
+
+- **An absent array field decodes to `null`**, not an empty `object?[]`. Go
+  omits an array field only when it is a nil pointer (`*[3]int`), and v0.1.0
+  wrote the empty array back as a count of 0, which Go rejects ("length
+  mismatch in decodeArray"). `null` is omitted again, so the nil pointer
+  survives the round trip.
+- **The encoder checks a Go array's length** wherever one goes (a field, an
+  element, a map key or value, an interface value, the top level). Any other
+  count, a null outside a struct field, or a value that is not a collection
+  throws `GobEncodeException` naming both counts; v0.1.0 wrote streams Go
+  rejected.
+- **Reflection over `[GobStruct]` types is off in NativeAOT apps**, and in a
+  trimmed app that sets the new feature switch. A type the source generator
+  does not extend (not `partial`, or generic) then throws
+  `GobEncodeException` or `GobDecodeException` naming it, where v0.1.0 lost
+  its fields silently (even a `partial` type's, under NativeAOT). Declare it
+  `partial`. JIT apps are unaffected.
+- **`GobInterface` has value equality** by `GoName` and `Value` (not `Type`),
+  and its constructor rejects `GobFieldType.Interface` as the type with
+  `ArgumentException`.
+- **`GobFieldType.SliceOf(Func<...>)` and friends take `Func<GobFieldType?>`**
+  (new in this release; listed because the delegate type is part of the
+  signature).
+- **`GOB001`'s message** now says that trimmed and NativeAOT apps disable the
+  reflection fallback. A new warning, `GOB005`, can appear on existing types:
+  a `[GobStruct]` type with no public parameterless constructor and no single
+  public constructor matching its properties, which can be encoded but not
+  decoded into.
+
+### Trimming and NativeAOT
+
+- The source generator emits, for each non-generic `partial` `[GobStruct]`
+  type, a field reader and a factory alongside the schema, and registers all
+  three with a `[ModuleInitializer]` (through the containing types for a
+  nested one, so privately nested types work). The encoder, the decoder and
+  `GobSchema.For` use them first, with no reflection, so such a type works
+  trimmed and under NativeAOT. `GobGenerated` and `GobFieldValues` are the
+  `[EditorBrowsable(Never)]` support the generated code calls.
+- The factory converts decoded values as the reflection path does, with the
+  same error messages: integer widths, `double` to `float`, `Duration`,
+  `byte[]`, `Complex`, codec types (including an unnamed marshaled value, by
+  destination type), lists, arrays, dictionaries and nested `[GobStruct]`
+  types.
+- Construction, generated or by reflection: a public parameterless
+  constructor, then settable, `init`-only and `required` properties; otherwise
+  the one public constructor whose parameters all match properties by name and
+  type, so **positional records and record structs can now be decoded into**.
+  A missing or nil field leaves its property as the constructor set it.
+- **`GobDecoder.Register<T>` has no constraint** (it was `class, new()`): a
+  struct, record or record struct registers too.
+- Reflection over user types sits behind the feature switch
+  `GobDotNet.Reflection.IsEnabled` (`[FeatureSwitchDefinition]`,
+  `[FeatureGuard]`), off when the runtime cannot generate code. A trimmed app
+  turns it off with
+  `<RuntimeHostConfigurationOption Include="GobDotNet.Reflection.IsEnabled" Value="false" Trim="true" />`;
+  without that line, a trimmed publish warns (IL2026). The library no longer
+  suppresses the trim and AOT analyzers over reflection on user types.
+- `GobDotNet.AotSmoke`, a console app in the solution with `PublishAot` and
+  warnings as errors, round-trips generated classes, records, record structs,
+  init-only properties, codecs, `GobObject` and `GobInterface`, and checks
+  that a type that is not `partial` throws. With `GOBDOTNET_AOT_SMOKE=1` the
+  tests publish it NativeAOT and trimmed and have Go read what it writes.
+
+### Interface values
+
+- **`GobDecoder.WrapInterfaces`** (and `wrapInterfaces: true` on `Gob.Decode`)
+  decodes every non-nil interface value, nested and top-level ones included,
+  to a `GobInterface` with the name Go sent and the concrete wire type's
+  descriptor, so a number, slice, map, named non-struct type
+  (`main.Celsius`) or marshaler re-encodes into an interface as it came. Off
+  by default. With it, a `map[any]V` keeps keys that are distinct in Go but
+  equal in .NET, such as `int(1)` and `int64(1)`.
+- A registered class's property of any type but `object` takes a wrapped
+  value's `Value`.
+
+### Encoding
+
+- **`GobEncoder.Encode(object? value, GobFieldType type)`** and
+  `Gob.Encode(value, type, codecs)` write a top-level value of any Go type,
+  so a decoded top-level array, slice or map (whose C# type does not say
+  which Go type it was) re-encodes: `enc.Encode(arr, GobFieldType.ArrayOf(GobFieldType.Int, 3))`.
+- **Collection types that contain themselves**, Go's `type S []S`,
+  `type M map[string]M` and `type A [2][]A`: `GobFieldType.SliceOf(() => S)`,
+  `MapOf(key, () => M)` and `ArrayOf(() => ..., n)` take the element type as
+  a function, called once when first needed. The decoder builds the same
+  descriptors, so such a value decodes and re-encodes; v0.1.0 typed the inner
+  occurrence as an interface and could not re-encode it. Acyclic collections
+  keep their bytes.
+
+### Fixes
+
+- Two struct types Go sends unnamed (a struct first reached as a map key or
+  value, or an array element) shared one type ID when re-encoded, and Go
+  rejected the stream ("field numbers out of bounds"). Each unnamed schema now
+  has its own.
+- An encode abandoned by an exception left type IDs reserved without their
+  definitions, which a later encode on the same encoder could reference.
+
+### Project
+
+- A GitHub Actions workflow runs gofmt, go vet, a fixture freshness check and
+  `dotnet test GobDotNet.slnx` on pushes and pull requests to `main`.
+- New Go fixtures, each written in a fresh process so its type IDs do not
+  depend on earlier ones.
+
 ## v0.1.0
 
 The first release. gobdotnet reads and writes Go's `encoding/gob` wire format
