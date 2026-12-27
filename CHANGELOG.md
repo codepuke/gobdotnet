@@ -123,6 +123,14 @@ collection types that contain themselves. Install it the same way, at tag
   one type.
 - An encode abandoned by an exception left type IDs reserved without their
   definitions, which a later encode on the same encoder could reference.
+- **An `Encode` call that throws now writes nothing and changes nothing.** A
+  value that failed inside an interface left the types whose definitions sat
+  in the discarded interface buffer marked as sent, so every later value of
+  those types was undecodable, in Go and in gobdotnet; a value that failed
+  after its field types were defined had written those definitions. Each call
+  now stages what it writes and sends it to the stream only when it succeeds,
+  and a failed call undoes every type it registered and gives back the type
+  IDs it took.
 - A `[GobStruct]` type that is not `partial` derived a new schema for every
   value, so a type with an empty Go name (`[GobStruct("")]`) sent a new type
   definition, under a new type ID, with each one. `GobSchema.For` now derives

@@ -592,6 +592,8 @@ Damaged or hostile input always throws `GobDecodeException`: forged counts and l
 
 `BigInteger` as a `[GobStruct]` property type throws `GobEncodeException` at schema derivation: fail loud, not silent truncation.
 
+An `Encode` call is all or nothing: one that throws writes nothing to the stream and leaves the encoder as it was, so it can go on writing, and the types the failed value would have defined are defined by the next value that needs them.
+
 ---
 
 ## Thread Safety

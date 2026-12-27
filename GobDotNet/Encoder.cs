@@ -9,6 +9,10 @@ internal record CollectionKey(string Kind, int Elem, int Key = 0, int Len = 0);
 
 public sealed class GobEncoder
 {
+    private readonly Stream _stream;
+    // What the current Encode call writes, staged until it succeeds: a call that
+    // throws leaves the stream untouched (see Run).
+    private readonly MemoryStream _staged = new();
     private readonly GobWriter _writer;
     // Struct type IDs by representative schema (see Representative), and the struct
     // definitions being built.
@@ -26,6 +30,9 @@ public sealed class GobEncoder
     // Struct keys and collections given a type ID ahead of their definition, which is
     // still to be written.
     private readonly HashSet<object> _reserved = new();
+    // How to undo each registry entry the current Encode call added, so a call that
+    // throws leaves every type it defined unsent.
+    private readonly List<Action> _undo = new();
     private readonly Dictionary<(string Name, string Kind), int> _marshalerRegistry = new();
     // The Go name a struct goes into an interface under, by its schema's representative.
     private readonly Dictionary<GobSchema, string> _interfaceNames = new(ReferenceEqualityComparer.Instance);
@@ -47,7 +54,8 @@ public sealed class GobEncoder
     public GobEncoder(Stream stream, IReadOnlyDictionary<string, IGobCodec>? codecs = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        _writer = new GobWriter(stream);
+        _stream = stream;
+        _writer = new GobWriter(_staged);
         _sink = _writer;
         _codecs = [];
         if (codecs != null)
@@ -57,24 +65,13 @@ public sealed class GobEncoder
         }
     }
 
-    public void Encode<T>(T value)
-    {
-        lock (_lock)
-        {
-            ResetSinks();
-            EncodeTopLevel(value, typeof(T));
-        }
-    }
+    public void Encode<T>(T value) => Run(() => EncodeTopLevel(value, typeof(T)));
 
     public void Encode(IDictionary<string, object?> value, GobSchema schema)
     {
         ArgumentNullException.ThrowIfNull(value);
         ArgumentNullException.ThrowIfNull(schema);
-        lock (_lock)
-        {
-            ResetSinks();
-            EncodeStructValue(schema, name => value.TryGetValue(name, out var v) ? v : null);
-        }
+        Run(() => EncodeStructValue(schema, name => value.TryGetValue(name, out var v) ? v : null));
     }
 
     /// <summary>
@@ -95,9 +92,8 @@ public sealed class GobEncoder
     public void Encode(object? value, GobFieldType type)
     {
         ArgumentNullException.ThrowIfNull(type);
-        lock (_lock)
+        Run(() =>
         {
-            ResetSinks();
             switch (type)
             {
                 case PrimitiveType { BootstrapId: BootstrapTypeIds.Interface }:
@@ -119,25 +115,46 @@ public sealed class GobEncoder
                     });
                     break;
             }
-        }
+        });
     }
 
-    // An exception can abandon an encode inside an interface value; start the next
-    // one at the top level, as encoding/gob drops its leftover nested writers.
-    private void ResetSinks()
+    /// <summary>
+    /// Runs one Encode call under the lock, all or nothing. Everything the call writes,
+    /// type definitions and the value, is staged and goes to the stream only when the
+    /// call succeeds. A call that throws (a value of the wrong type, a codec's error, a
+    /// stream that fails) undoes every registry entry it added and gives back the type
+    /// IDs it took, so the encoder is as it was before the call: a type it defined
+    /// counts as unsent, and the next value that needs it defines it.
+    /// </summary>
+    private void Run(Action encode)
     {
-        _defTarget = null;
-        _sink = _writer;
-        _structsInProgress.Clear();
-        _collectionsInProgress.Clear();
-        // A type given its ID ahead of a definition that was never written has no
-        // definition in the stream: forget the ID, so the type is defined when next used.
-        foreach (object key in _reserved)
+        lock (_lock)
         {
-            if (key is GobFieldType collection) _cyclicCollections.Remove(collection);
-            else _schemaRegistry.Remove((GobSchema)key);
+            int nextId = _nextId;
+            try
+            {
+                encode();
+                _stream.Write(_staged.GetBuffer(), 0, (int)_staged.Length);
+            }
+            catch
+            {
+                for (int i = _undo.Count - 1; i >= 0; i--) _undo[i]();
+                _nextId = nextId;
+                throw;
+            }
+            finally
+            {
+                _undo.Clear();
+                _reserved.Clear();
+                _structsInProgress.Clear();
+                _collectionsInProgress.Clear();
+                _defTarget = null;
+                _sink = _writer;
+                _staged.SetLength(0);
+                // Keep a large value's buffer no longer than the call that needed it.
+                if (_staged.Capacity > 1 << 20) _staged.Capacity = 0;
+            }
         }
-        _reserved.Clear();
     }
 
     // Encoding recurses once per level of the value; a StackOverflowException cannot
@@ -608,6 +625,7 @@ public sealed class GobEncoder
             // still ahead of any value. Non-recursive types keep children-first IDs.
             int reserved = _nextId++;
             _schemaRegistry[schema] = reserved;
+            _undo.Add(() => _schemaRegistry.Remove(schema));
             _reserved.Add(schema);
             return reserved;
         }
@@ -621,6 +639,7 @@ public sealed class GobEncoder
         {
             typeId = _nextId++;
             _schemaRegistry[schema] = typeId;
+            _undo.Add(() => _schemaRegistry.Remove(schema));
         }
 
         var wireFields = schema.Fields.Select((f, i) => new FieldWireType(f.Name, fieldIds[i])).ToList();
@@ -678,6 +697,7 @@ public sealed class GobEncoder
     {
         int id = _nextId++;
         _cyclicCollections[collection] = id;
+        _undo.Add(() => _cyclicCollections.Remove(collection));
         _reserved.Add(collection);
         return id;
     }
@@ -687,7 +707,8 @@ public sealed class GobEncoder
         if (_reserved.Remove(collection))
         {
             int reserved = _cyclicCollections[collection];
-            _collectionRegistry.TryAdd(key, reserved);
+            if (_collectionRegistry.TryAdd(key, reserved))
+                _undo.Add(() => _collectionRegistry.Remove(key));
             EmitTypeDefMessage(reserved, wireType(reserved));
             return reserved;
         }
@@ -695,6 +716,7 @@ public sealed class GobEncoder
 
         int typeId = _nextId++;
         _collectionRegistry[key] = typeId;
+        _undo.Add(() => _collectionRegistry.Remove(key));
         EmitTypeDefMessage(typeId, wireType(typeId));
         return typeId;
     }
@@ -707,6 +729,7 @@ public sealed class GobEncoder
 
         int typeId = _nextId++;
         _marshalerRegistry[(goTypeName, marshalerKind)] = typeId;
+        _undo.Add(() => _marshalerRegistry.Remove((goTypeName, marshalerKind)));
 
         var common = new CommonType(goTypeName, typeId);
         var wireType = marshalerKind switch

@@ -206,6 +206,13 @@ catch (GobEncodeException ex) { /* unsupported type, missing codec, schema error
 `BigInteger` as a `[GobStruct]` property type throws `GobEncodeException` at schema
 derivation. That is deliberate: fail loud rather than silently truncate.
 
+An `Encode` call is all or nothing. Everything it writes, type definitions and the
+value, reaches the stream only when the call succeeds; one that throws writes
+nothing and leaves the encoder as it was, so the types it would have defined are
+defined by the next value that needs them, and the encoder can go on writing. (Go's
+own encoder does not recover this way: after a failed `Encode` it may refer to types
+it never sent.)
+
 ## Thread safety
 
 `GobEncoder` serializes concurrent calls through an internal lock: `Encode`,

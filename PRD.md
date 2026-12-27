@@ -1068,6 +1068,7 @@ decoder stays recursive; an iterative rewrite is not planned.
 - `Dictionary<CollectionKey, int> _collectionRegistry` — collection signature → type ID, where `CollectionKey` is a record capturing kind + element/key/value type IDs.
 - `Dictionary<GobSchema, string> _interfaceNames` — the Go name `Register` gave, by representative schema.
 - `int _nextId = BootstrapTypeIds.FirstUserId`.
+- Each `Encode` call runs all or nothing: what it writes is staged in a buffer and copied to the stream when it succeeds, and an undo log of the registry entries it added is replayed, with `_nextId` restored, when it throws.
 
 **Message emission using MemoryStream:**
 
