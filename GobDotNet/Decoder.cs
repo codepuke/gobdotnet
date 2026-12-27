@@ -152,8 +152,11 @@ public sealed class GobDecoder
 
     /// <summary>
     /// Decodes every value of the Go struct type named <paramref name="goTypeName"/> on
-    /// the wire (its bare name, <c>Point</c>) into a <typeparamref name="T"/>, setting
-    /// each property from the field of the same Go name. A <c>partial</c>
+    /// the wire (its bare name, <c>Point</c>) into a <typeparamref name="T"/>, wherever
+    /// it is: through <see cref="Decode()"/>, and inside slices, maps and interface
+    /// values. A top-level struct needs no registration for <see cref="Decode{T}"/>,
+    /// which creates it as <typeparamref name="T"/> itself. Each property is set from
+    /// the field of the same Go name. A <c>partial</c>
     /// <c>[GobStruct]</c> type is created by its source-generated factory, with no
     /// reflection; any other type by reflection, which trimmed and NativeAOT apps turn
     /// off. The type needs a public parameterless constructor, or one public
@@ -209,12 +212,21 @@ public sealed class GobDecoder
     }
 
     /// <summary>
-    /// Decodes the next value as a <typeparamref name="T"/>. A marshaled value left as a
+    /// Decodes the next value as a <typeparamref name="T"/>. A top-level struct becomes a
+    /// <typeparamref name="T"/> of your own with no <see cref="Register{T}"/> call, as
+    /// encoding one needs none: when the struct's Go name is not registered, and
+    /// <typeparamref name="T"/> is a class or struct the decoder can create (a
+    /// <c>[GobStruct]</c> type, through its generated factory or by reflection, or any
+    /// other type <c>Register&lt;T&gt;</c> takes) that is not registered under another
+    /// Go name, the value is created as <typeparamref name="T"/>, as a registration for
+    /// this one value would. A registration still decides: a struct whose Go name is
+    /// registered becomes the registered type. A marshaled value left as a
     /// <see cref="GobEncoded"/> (Go's <c>Encode(&amp;t)</c> sends a <c>time.Time</c>
     /// without its name) is decoded by the one codec of its kind whose
     /// <see cref="IGobCodec.ValueType"/> is <typeparamref name="T"/>, if there is one.
     /// Throws <see cref="InvalidCastException"/> for a value of another type, and
-    /// <see cref="GobDecodeException"/> when such a codec rejects the value.
+    /// <see cref="GobDecodeException"/> when such a codec rejects the value or the type
+    /// cannot be created.
     /// </summary>
     public T Decode<T>()
     {
@@ -222,6 +234,13 @@ public sealed class GobDecoder
         {
             var value = Decode();
             if (value is T typed) return typed;
+            // A top-level struct (an interface's concrete one carries its GoName) whose
+            // Go name no registration claimed, into a type of the caller's.
+            if (value is GobObject { GoName: null } go && CanCreateFromStruct(typeof(T)))
+            {
+                var type = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);
+                return (T)GobGenerated.Create(type, go, _codecs.Values);
+            }
             if (value is GobEncoded encoded)
             {
                 var target = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);
@@ -233,6 +252,31 @@ public sealed class GobDecoder
             throw new InvalidCastException(
                 $"Decoded gob value of type {value?.GetType().Name ?? "null"} cannot be cast to {typeof(T).Name}.");
         }
+    }
+
+    /// <summary>
+    /// Whether a decoded struct may become a <paramref name="target"/> with no
+    /// registration: a class or struct of the caller's, not registered under any Go
+    /// name, and not a type a struct never decodes to (a primitive, string, collection,
+    /// one of the library's value types, or a type of the base library such as
+    /// <see cref="DateTimeOffset"/>).
+    /// </summary>
+    private bool CanCreateFromStruct(Type target)
+    {
+        target = Nullable.GetUnderlyingType(target) ?? target;
+        if (_typeMap.ContainsValue(target)) return false;
+        if (GobGenerated.TryGet(target, out _)) return true;
+        if (target.IsPrimitive || target.IsEnum || target.IsArray || target.IsAbstract || target.IsInterface
+            || target.IsPointer || target.IsByRef || target.ContainsGenericParameters
+            || target == typeof(string) || target == typeof(object)
+            || typeof(System.Collections.IEnumerable).IsAssignableFrom(target)
+            || typeof(Delegate).IsAssignableFrom(target))
+            return false;
+        if (target.Assembly == typeof(GobDecoder).Assembly) return false; // GobObject, GobInterface and the rest
+        // A [GobStruct] type, or any other type of the caller's, as Register<T> takes;
+        // not one of the base library's.
+        return GobGenerated.IsGobStruct(target)
+            || !(target.Namespace is "System" || target.Namespace?.StartsWith("System.", StringComparison.Ordinal) == true);
     }
 
     public bool TryDecode(out object? value)

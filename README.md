@@ -50,6 +50,7 @@ Console.WriteLine($"X={point["X"]}, Y={point["Y"]}");
 // ── Encode a struct and send it to a Go service ───────────────────────────────
 
 byte[] encoded = Gob.Encode(new Point { X = 1, Y = 2 });
+Point back = Gob.Decode<Point>(encoded);   // no registration needed for the top-level struct
 
 // ── Round-trip with time.Time and uuid.UUID ───────────────────────────────────
 
@@ -183,7 +184,7 @@ var dec = new GobDecoder(stream) { WrapInterfaces = true };                   //
 
 // Decoding
 object? value  = dec.Decode();               // returns GobObject, long, List<object?>, etc.
-Point point    = dec.Decode<Point>();        // casts; throws InvalidCastException on mismatch
+Point point    = dec.Decode<Point>();        // a top-level struct becomes a Point, unregistered or not
 bool ok        = dec.TryDecode(out var v);  // returns false at end of stream
 bool ok        = dec.TryDecode<Point>(out var p);
 
@@ -192,7 +193,7 @@ while (dec.TryDecode<GobObject>(out var record))
     Process(record);
 
 // Post-construction registration
-dec.Register<Point>("Point");                // map Go struct name → C# type
+dec.Register<Point>("Point");                // map Go struct name → C# type, wherever the struct is
 dec.RegisterCodec("Time", TimeCodec.Instance);
 ```
 
@@ -221,7 +222,7 @@ A registered class gets each field by Go field name (`[GobField(Name)]` honoured
 | `[]T` | `List<T>`, `IList<T>` or `T[]` | Decoded as `List<object?>`. As a declared property or `Encode<T>` type: `List<T>`, `IList<T>`, `T[]` (and `byte[]` or `List<byte>` for `[]byte`); as a value in a `SliceOf` slot, any `IEnumerable` but a string |
 | `[N]T` | `object?[]` of length N; encode via `GobFieldType.ArrayOf` | Exactly N elements. An absent field (Go omits only a nil `*[N]T`) decodes to null, like an absent struct field. A decoded struct re-encodes its arrays as arrays; a top-level one needs `Encode(arr, GobFieldType.ArrayOf(...))`. A C# array property derives as a slice |
 | `map[K]V` | `Dictionary<K, V>` | Decoded as `Dictionary<object, object?>`. A nil Go map (or nil `*map`) and an empty one both decode to an empty map, and re-encode as an empty map, so Go reads a non-nil map back. Set the field to null to send Go a nil map |
-| `struct` | `[GobStruct]` POCO or `GobObject` | POCO requires registration |
+| `struct` | `[GobStruct]` POCO or `GobObject` | Decodes to a `GobObject`. `Decode<T>()` makes a top-level struct a `T` with no registration; `Register<T>` maps a Go struct name to a type everywhere (`Decode()`, inside slices, maps and interfaces) |
 | `interface{}` | `object?` | Concrete value embedded; structs become `GobObject`. With `WrapInterfaces`, every value is a `GobInterface` keeping its Go name |
 | `time.Time` | `DateTimeOffset` | Requires `DefaultCodecs.All`. An absent field (Go's zero value or a nil pointer, which Go omits alike) decodes to null; null re-encodes as absent. An explicitly set zero time is sent, where Go would omit it: Go reads the zero time (into a `*time.Time` field, a pointer to it rather than nil) |
 | `uuid.UUID` | `Guid` | Requires `DefaultCodecs.All` |
@@ -359,7 +360,7 @@ The `GobDotNet.SourceGenerators` project is an incremental Roslyn source generat
 
 `GobSchema.For<T>()` and `GobSchema.For(Type)` return the generated schema when there is one, and the encoder and decoder use the generated reader and factory, so a `partial` type is never read by reflection. A generic `partial` type gets its schema only, and is read and set by reflection, as a type that is not `partial` is.
 
-**Decoding into a generated type.** `Register<T>` takes a class, struct, record or record struct. The factory uses a public parameterless constructor, then sets settable properties and, in an object initializer, `init`-only and `required` ones; otherwise the one public constructor whose parameters all match properties by name and type, as a positional record's do. A missing or nil field leaves its property as the constructor set it. A type neither way applies to gets `GOB005` and cannot be decoded into. The reflection path follows the same rules.
+**Decoding into a generated type.** `Decode<T>()` and `Register<T>` take a class, struct, record or record struct. The factory uses a public parameterless constructor, then sets settable properties and, in an object initializer, `init`-only and `required` ones; otherwise the one public constructor whose parameters all match properties by name and type, as a positional record's do. A missing or nil field leaves its property as the constructor set it. A type neither way applies to gets `GOB005` and cannot be decoded into. The reflection path follows the same rules.
 
 **Trimming and NativeAOT.** Reflection over `[GobStruct]` types the generator does not extend (not `partial`, or generic) sits behind the feature switch `GobDotNet.Reflection.IsEnabled`. NativeAOT turns it off, and a trimmed app turns it off with one line in its project file:
 

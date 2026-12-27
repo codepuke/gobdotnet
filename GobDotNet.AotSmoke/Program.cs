@@ -32,6 +32,10 @@ T RoundTrip<T>(T value, string goName, IReadOnlyDictionary<string, IGobCodec>? c
 
 Check("generated class", () => RoundTrip(new Point { X = 3, Y = 4 }, "Point") is { X: 3, Y: 4 });
 
+Check("Decode<T> into a generated class with no Register", () =>
+    Gob.Decode<Point>(Gob.Encode(new Point { X = 3, Y = 4 })) is { X: 3, Y: 4 }
+    && Gob.Decode<Pair>(Gob.Encode(new Pair(7, "seven"))) == new Pair(7, "seven"));
+
 Check("generated classes in a List and a Dictionary", () =>
 {
     var shape = new Shape { Name = "tri", Points = [new() { X = 1 }, new() { Y = 2 }], ByName = new() { ["apex"] = new() { X = 5, Y = 6 } } };
@@ -140,9 +144,10 @@ if (args.Length == 2)
         return dec.Decode<T>();
     }
 
-    Reencode("struct_simple", data => Gob.Encode(Decode<Point>(data, "Point")));
+    // Two of them with no Register call: Decode<T> creates the top-level struct as T.
+    Reencode("struct_simple", data => Gob.Encode(Gob.Decode<Point>(data)));
     Reencode("struct_mixed", data => Gob.Encode(Decode<MixedStruct>(data, "MixedStruct")));
-    Reencode("struct_nested", data => Gob.Encode(Decode<NestedStruct>(data, "NestedStruct")));
+    Reencode("struct_nested", data => Gob.Encode(Gob.Decode<NestedStruct>(data)));
     Reencode("recursive_type", data => Gob.Encode(Decode<Node>(data, "Node")));
     Reencode("struct_event", data => Gob.Encode(Decode<Event>(data, "Event", DefaultCodecs.All), DefaultCodecs.All));
     Reencode("nested_slice_of_structs", data =>

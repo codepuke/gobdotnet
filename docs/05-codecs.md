@@ -89,7 +89,6 @@ instead: a registered class's `DateTimeOffset` property (or `DateTimeOffset?`, o
 
 ```csharp
 var decoder = new GobDecoder(stream, DefaultCodecs.All);
-decoder.Register<Stamps>("Stamps");
 Stamps stamps = decoder.Decode<Stamps>();
 
 public class Stamps

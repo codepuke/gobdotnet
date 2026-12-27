@@ -40,15 +40,29 @@ value or to a `GobEncoded`.
 
 ## Decoding into your own classes
 
-`Register<T>` maps a Go struct name to a type (a class, struct, record or record
-struct), and every value of that struct type then decodes to a new `T`:
+`Decode<T>()` makes a top-level struct a new `T` of your own (a class, struct, record
+or record struct), with no registration, as encoding one needs none:
+
+```csharp
+Point p = Gob.Decode<Point>(bytes);
+
+var dec = new GobDecoder(stream);
+Point next = dec.Decode<Point>();
+
+public class Point { public long X { get; set; } public int Y { get; set; } }
+```
+
+`Register<T>` maps a Go struct name to a type, and every value of that struct type
+then decodes to a new `T` wherever it is: through `Decode()`, and inside a slice, a
+map or an interface value, as well as at the top level. A registration decides: a
+struct whose Go name is registered becomes the registered type, so `Decode<T>()` of
+another type throws `InvalidCastException`, as it does for a `T` registered under
+another Go name. A struct inside a `T` needs neither: it becomes its property's type.
 
 ```csharp
 var dec = new GobDecoder(stream);
 dec.Register<Point>("Point");
-Point p = dec.Decode<Point>();
-
-public class Point { public long X { get; set; } public int Y { get; set; } }
+var points = (List<object?>)dec.Decode()!;   // each element a Point
 ```
 
 Fields are matched to properties by Go field name, honouring `[GobField(Name = ...)]`.
@@ -71,7 +85,7 @@ set (`init`-only ones too); or, without one, with its one public constructor who
 parameters all match properties by name and type, as a positional record's do:
 
 ```csharp
-dec.Register<Reading>("Reading");
+Reading r = dec.Decode<Reading>();
 
 public record Reading(string Sensor, double Value);
 ```

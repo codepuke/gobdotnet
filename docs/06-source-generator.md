@@ -47,7 +47,9 @@ interface slot it goes out under its schema's name unless the encoder has a
 
 ## Decoding into a generated type
 
-`Register<T>` takes any `[GobStruct]` type: a class, struct, record or record struct.
+`Decode<T>()` and `Register<T>` take any `[GobStruct]` type: a class, struct, record or
+record struct. `Decode<T>()` needs no registration for a top-level struct, and uses the
+generated factory, so it works under NativeAOT.
 The factory creates it the first way that applies, as the reflection path does:
 
 1. With a public parameterless constructor (a struct that declares no constructor
