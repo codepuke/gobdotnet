@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/you/pygob/samename/a"
+	"github.com/you/pygob/samename/b"
 )
 
 // --- Struct types (must match generate_testdata.go exactly) ---
@@ -185,6 +187,32 @@ type Celsius float64
 // Box holds one interface value (must match generate_testdata.go).
 type Box struct {
 	Value any
+}
+
+// SamePair, SameName and Twins hold same-named struct types of packages a and b
+// (must match generate_testdata.go).
+type SamePair struct {
+	A a.Pair
+	B b.Pair
+}
+
+// SameName holds a.Point and b.Point.
+type SameName struct {
+	A a.Point
+	B b.Point
+}
+
+// Twins holds a.Twin and b.Twin, as fields and as a map's key and value.
+type Twins struct {
+	A a.Twin
+	B b.Twin
+	M map[a.Twin]b.Twin
+}
+
+// PointMap's key and value are one Go type, which must reach the field through
+// one wire type ID: Go refuses a map whose key and value types are two IDs.
+type PointMap struct {
+	M map[Point]Point
 }
 
 // typedValue reports an interface value with its Go type, as %T prints it.
@@ -632,6 +660,51 @@ func run(testName string, data []byte) {
 		}
 		writeOK([]any{tagged(reflect.ValueOf(s)), tagged(reflect.ValueOf(m)), tagged(reflect.ValueOf(a))})
 
+	case "samename_pair":
+		v, err := decode[SamePair](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(tagged(reflect.ValueOf(v)))
+
+	case "samename_point":
+		v, err := decode[SameName](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(tagged(reflect.ValueOf(v)))
+
+	case "samename_twins":
+		v, err := decode[Twins](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(tagged(reflect.ValueOf(v)))
+
+	case "point_map":
+		v, err := decode[PointMap](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(tagged(reflect.ValueOf(v)))
+
+	// A top-level a.Point, then a top-level b.Point.
+	case "samename_stream":
+		dec := gob.NewDecoder(bytes.NewReader(data))
+		var p a.Point
+		var q b.Point
+		for i, v := range []any{&p, &q} {
+			if err := dec.Decode(v); err != nil {
+				writeErr(fmt.Sprintf("decode value %d: %v", i, err))
+				return
+			}
+		}
+		writeOK([]any{tagged(reflect.ValueOf(p)), tagged(reflect.ValueOf(q))})
+
 	case "array_pointer_nil", "array_pointer_zero":
 		v, err := decode[PtrArray](data)
 		if err != nil {
@@ -787,6 +860,10 @@ func main() {
 	gob.RegisterName("main.S", SelfS{})
 	gob.RegisterName("main.M", SelfM{})
 	gob.RegisterName("main.A", SelfA{})
+	gob.RegisterName("a.Point", a.Point{})
+	gob.RegisterName("b.Point", b.Point{})
+	gob.RegisterName("a.Twin", a.Twin{})
+	gob.RegisterName("b.Twin", b.Twin{})
 
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: go_verify <test_name>")

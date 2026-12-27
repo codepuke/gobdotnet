@@ -10,9 +10,14 @@ internal record CollectionKey(string Kind, int Elem, int Key = 0, int Len = 0);
 public sealed class GobEncoder
 {
     private readonly GobWriter _writer;
-    // Struct type IDs by SchemaKey, and the struct definitions being built.
-    private readonly Dictionary<object, int> _schemaRegistry = new();
-    private readonly HashSet<object> _structsInProgress = new();
+    // Struct type IDs by representative schema (see Representative), and the struct
+    // definitions being built.
+    private readonly Dictionary<GobSchema, int> _schemaRegistry = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<GobSchema> _structsInProgress = new(ReferenceEqualityComparer.Instance);
+    // Each schema seen, mapped to its representative, and the representatives by name
+    // and field count. Weak keys, so a schema built for one call does not stay alive.
+    private readonly ConditionalWeakTable<GobSchema, GobSchema> _representativeOf = new();
+    private readonly Dictionary<(string Name, int Count), List<GobSchema>> _representatives = new();
     private readonly Dictionary<CollectionKey, int> _collectionRegistry = new();
     // Collection descriptors that contain themselves, by reference, and the collections
     // whose element types are being resolved (see EnsureSliceTypeDef).
@@ -22,8 +27,8 @@ public sealed class GobEncoder
     // still to be written.
     private readonly HashSet<object> _reserved = new();
     private readonly Dictionary<(string Name, string Kind), int> _marshalerRegistry = new();
-    // The Go name a struct goes into an interface under, by its schema's name.
-    private readonly Dictionary<string, string> _interfaceNames = new();
+    // The Go name a struct goes into an interface under, by its schema's representative.
+    private readonly Dictionary<GobSchema, string> _interfaceNames = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, IGobCodec> _codecs;
     private int _nextId = BootstrapTypeIds.FirstUserId;
     private readonly object _lock = new();
@@ -130,7 +135,7 @@ public sealed class GobEncoder
         foreach (object key in _reserved)
         {
             if (key is GobFieldType collection) _cyclicCollections.Remove(collection);
-            else _schemaRegistry.Remove(key);
+            else _schemaRegistry.Remove((GobSchema)key);
         }
         _reserved.Clear();
     }
@@ -151,10 +156,14 @@ public sealed class GobEncoder
     /// <c>gob.Register(Point{})</c> is the package-qualified <c>main.Point</c>; the
     /// encoder otherwise sends the schema's own name (<c>Point</c>), which a Go reader
     /// must register with <c>gob.RegisterName("Point", Point{})</c>. The registration
-    /// applies to every struct whose schema has <paramref name="schema"/>'s name: a
-    /// <c>[GobStruct]</c> value or a <see cref="GobObject"/> alike. A
-    /// <see cref="GobObject"/> that carries its own <see cref="GobObject.GoName"/>
-    /// keeps it, and a <see cref="GobInterface"/> names its type itself.
+    /// applies to every struct whose schema has the same definition as
+    /// <paramref name="schema"/> (the same name, and the same fields in the same order):
+    /// a <c>[GobStruct]</c> value or a <see cref="GobObject"/> alike. So
+    /// <c>a.Point</c> and <c>b.Point</c>, two schemas named <c>Point</c> with other
+    /// fields, register under two names; two schemas with one definition are one type to
+    /// the encoder, and take the name registered last. A <see cref="GobObject"/> that
+    /// carries its own <see cref="GobObject.GoName"/> keeps it, and a
+    /// <see cref="GobInterface"/> names its type itself.
     /// </summary>
     public void Register(string goName, GobSchema schema)
     {
@@ -162,7 +171,7 @@ public sealed class GobEncoder
         ArgumentNullException.ThrowIfNull(schema);
         if (goName.Length == 0)
             throw new ArgumentException("An interface value's Go name cannot be empty: that is a nil interface.", nameof(goName));
-        lock (_lock) _interfaceNames[schema.Name] = goName;
+        lock (_lock) _interfaceNames[Representative(schema)] = goName;
     }
 
     /// <summary>
@@ -504,7 +513,7 @@ public sealed class GobEncoder
         else if (value is GobObject go)
         {
             // The name it was decoded under, else the registered one, else its own.
-            goName = go.GoName ?? _interfaceNames.GetValueOrDefault(go.Schema.Name) ?? go.GobType;
+            goName = go.GoName ?? _interfaceNames.GetValueOrDefault(Representative(go.Schema)) ?? go.GobType;
             type = GobFieldType.StructOf(go.Schema);
         }
         else
@@ -514,7 +523,7 @@ public sealed class GobEncoder
                     $"Interface value type {value.GetType().Name} has no [GobStruct] attribute. Wrap a " +
                     $"value of any other type in a {nameof(GobInterface)}, which names its Go type.");
             var schema = GobSchema.For(value.GetType());
-            goName = _interfaceNames.GetValueOrDefault(schema.Name) ?? schema.Name;
+            goName = _interfaceNames.GetValueOrDefault(Representative(schema)) ?? schema.Name;
             type = GobFieldType.StructOf(schema);
         }
 
@@ -558,40 +567,60 @@ public sealed class GobEncoder
     }
 
     /// <summary>
-    /// What identifies a struct type in this stream: its schema's name, or, for a schema
-    /// with no name, the schema object itself. Go sends a struct type it first reaches
-    /// as a map key or value, or as an array element, with an empty name, so one decoded
-    /// stream can hold several unnamed schemas, and each needs a type ID of its own.
-    /// (Strings compare by value; a <see cref="GobSchema"/> by reference.)
+    /// The schema that stands for <paramref name="schema"/>'s struct type in this stream:
+    /// the first schema seen whose definition is identical (see
+    /// <see cref="SchemaDefinitions.Same(GobSchema, GobSchema)"/>), else
+    /// <paramref name="schema"/> itself. Two schemas share a type ID exactly when they
+    /// share a representative. gob sends only a struct type's bare name, so Go's
+    /// <c>a.Point</c> and <c>b.Point</c> both arrive as <c>Point</c>, and a stream Go
+    /// writes can hold several unnamed struct types: a name alone does not identify a
+    /// type. Nor does a schema object, since two can describe one Go type (one built per
+    /// call, a decoded schema beside a hand-built one), and Go refuses a field that
+    /// reaches one Go type through two type IDs. One type ID for two Go types with one
+    /// definition is fine: Go matches struct fields by name.
     /// </summary>
-    private static object SchemaKey(GobSchema schema) => schema.Name.Length == 0 ? schema : schema.Name;
+    private GobSchema Representative(GobSchema schema)
+    {
+        if (_representativeOf.TryGetValue(schema, out var known)) return known;
+        var key = (schema.Name, schema.Fields.Count);
+        if (!_representatives.TryGetValue(key, out var candidates))
+            _representatives[key] = candidates = [];
+        var representative = candidates.Find(c => SchemaDefinitions.Same(c, schema));
+        if (representative is null)
+        {
+            representative = schema;
+            candidates.Add(schema);
+        }
+        _representativeOf.AddOrUpdate(schema, representative);
+        return representative;
+    }
 
     private int EnsureStructTypeDef(GobSchema schema)
     {
-        object key = SchemaKey(schema);
-        if (_schemaRegistry.TryGetValue(key, out int existing)) return existing;
+        schema = Representative(schema);
+        if (_schemaRegistry.TryGetValue(schema, out int existing)) return existing;
 
-        if (!_structsInProgress.Add(key))
+        if (!_structsInProgress.Add(schema))
         {
             // A field leads back to this struct, as in Go's type Node struct { Next *Node }
             // (a decoded GobObject's schema refers to itself). Allocate its ID now so the
             // field can name it; the definition follows once every field type is known,
             // still ahead of any value. Non-recursive types keep children-first IDs.
             int reserved = _nextId++;
-            _schemaRegistry[key] = reserved;
-            _reserved.Add(key);
+            _schemaRegistry[schema] = reserved;
+            _reserved.Add(schema);
             return reserved;
         }
 
         // Allocate field type IDs first (dependency ordering).
         var fieldIds = schema.Fields.Select(f => GetOrAllocateTypeId(f.Type)).ToList();
-        _structsInProgress.Remove(key);
-        _reserved.Remove(key);
+        _structsInProgress.Remove(schema);
+        _reserved.Remove(schema);
 
-        if (!_schemaRegistry.TryGetValue(key, out int typeId))
+        if (!_schemaRegistry.TryGetValue(schema, out int typeId))
         {
             typeId = _nextId++;
-            _schemaRegistry[key] = typeId;
+            _schemaRegistry[schema] = typeId;
         }
 
         var wireFields = schema.Fields.Select((f, i) => new FieldWireType(f.Name, fieldIds[i])).ToList();
@@ -815,4 +844,79 @@ public sealed class GobEncoder
         null => _ => null,
         _ => Poco.GetterFor(container)
     };
+}
+
+/// <summary>
+/// Whether two struct schemas produce identical wire definitions: the same name (an
+/// empty one included), the same field names in the same order, and field types that
+/// are the same on the wire. Primitive types compare by type ID, semantic types by
+/// their wire type, marshalers by name and kind, collections by kind, length and
+/// element (key, value) types, and structs by this same rule. The comparison is
+/// co-inductive: a pair already under comparison counts as the same, so recursive
+/// types compare without end.
+/// </summary>
+internal static class SchemaDefinitions
+{
+    public static bool Same(GobSchema a, GobSchema b) =>
+        Same(a, b, new HashSet<(object, object)>(PairComparer.Instance));
+
+    private static bool Same(GobSchema a, GobSchema b, HashSet<(object, object)> assumed)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (!string.Equals(a.Name, b.Name, StringComparison.Ordinal) || a.Fields.Count != b.Fields.Count)
+            return false;
+        if (!assumed.Add((a, b))) return true;
+        EnsureStack();
+        for (int i = 0; i < a.Fields.Count; i++)
+        {
+            if (!string.Equals(a.Fields[i].Name, b.Fields[i].Name, StringComparison.Ordinal)
+                || !Same(a.Fields[i].Type, b.Fields[i].Type, assumed))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool Same(GobFieldType a, GobFieldType b, HashSet<(object, object)> assumed)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        switch (a, b)
+        {
+            case (StructType sa, StructType sb):
+                return Same(sa.Schema, sb.Schema, assumed);
+            case (MarshalerFieldType ma, MarshalerFieldType mb):
+                return ma.GoTypeName == mb.GoTypeName && ma.MarshalerKind == mb.MarshalerKind;
+            case (SliceType la, SliceType lb):
+                return !assumed.Add((a, b)) || Same(la.Elem, lb.Elem, assumed);
+            case (ArrayType aa, ArrayType ab):
+                return aa.Length == ab.Length && (!assumed.Add((a, b)) || Same(aa.Elem, ab.Elem, assumed));
+            case (MapType ma, MapType mb):
+                return !assumed.Add((a, b)) || (Same(ma.Key, mb.Key, assumed) && Same(ma.Value, mb.Value, assumed));
+        }
+        return WireId(a) is int ia && WireId(b) is int ib && ia == ib;
+    }
+
+    private static int? WireId(GobFieldType t) => t switch
+    {
+        PrimitiveType p => p.BootstrapId,
+        ISemanticGobFieldType s => s.WireBootstrapId,
+        _ => null,
+    };
+
+    private static void EnsureStack()
+    {
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            throw new GobEncodeException(
+                "Type is nested too deeply to encode: this thread's stack ran out. Encode on a " +
+                "thread created with a larger stack, such as new Thread(work, maxStackSize: 16 * 1024 * 1024).");
+    }
+
+    // Pairs compare by reference: descriptors have no value equality of their own.
+    private sealed class PairComparer : IEqualityComparer<(object, object)>
+    {
+        public static readonly PairComparer Instance = new();
+        public bool Equals((object, object) x, (object, object) y) =>
+            ReferenceEquals(x.Item1, y.Item1) && ReferenceEquals(x.Item2, y.Item2);
+        public int GetHashCode((object, object) p) =>
+            HashCode.Combine(RuntimeHelpers.GetHashCode(p.Item1), RuntimeHelpers.GetHashCode(p.Item2));
+    }
 }

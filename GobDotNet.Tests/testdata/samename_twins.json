@@ -1,0 +1,20 @@
+{
+  "type": "struct",
+  "value": {
+    "A": {
+      "X": 1,
+      "gob_type": "Twin"
+    },
+    "B": {
+      "X": 2,
+      "gob_type": "Twin"
+    },
+    "M": {
+      "{3}": {
+        "X": 4,
+        "gob_type": "Twin"
+      }
+    },
+    "gob_type": "Twins"
+  }
+}

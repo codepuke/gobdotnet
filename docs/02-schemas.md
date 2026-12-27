@@ -104,6 +104,25 @@ A map's key type is given at once: a Go map key cannot be a slice or a map. The
 decoder builds the same kind of descriptor for such a type, so a decoded value whose
 schema has one re-encodes as it came.
 
+Build a self-referential collection type once, in a static field as above, and use
+that one descriptor everywhere: the encoder recognises a collection type by its
+element types' IDs, and two separately built descriptors of one type that contains
+itself would go out as two types.
+
+## Which schemas are one Go type
+
+gob sends a struct type's bare name, so Go's `a.Point` and `b.Point` both arrive
+as `Point`, and a stream can hold several struct types with an empty name. The
+encoder therefore identifies a struct type by the definition its schema produces:
+two schemas share one type ID exactly when they have the same name (empty
+included), the same field names in the same order, and field types that are the
+same on the wire, compared the same way. A schema built anew for each call, or a
+decoded schema beside one written by hand, is the same type; two schemas named
+`Pair` with their fields in another order are two types, and each value keeps its
+own fields. Go matches struct fields by name, so one type ID for two Go types with
+one definition is fine, while one Go type reached through two type IDs in one field
+is something Go refuses.
+
 ## `GobFieldType` descriptors
 
 ```csharp

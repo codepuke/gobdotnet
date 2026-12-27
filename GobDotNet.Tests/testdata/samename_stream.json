@@ -1,0 +1,13 @@
+{
+  "type": "multi",
+  "value": [
+    {
+      "X": 7,
+      "gob_type": "Point"
+    },
+    {
+      "Name": "seven",
+      "gob_type": "Point"
+    }
+  ]
+}

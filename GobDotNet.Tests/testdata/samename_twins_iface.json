@@ -1,0 +1,23 @@
+{
+  "go_names": [
+    "a.Twin",
+    "b.Twin"
+  ],
+  "type": "multi",
+  "value": [
+    {
+      "type": "a.Twin",
+      "value": {
+        "X": 5,
+        "gob_type": "Twin"
+      }
+    },
+    {
+      "type": "b.Twin",
+      "value": {
+        "X": 6,
+        "gob_type": "Twin"
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "go_names": [
+    "a.Point",
+    "b.Point"
+  ],
+  "type": "multi",
+  "value": [
+    {
+      "type": "a.Point",
+      "value": {
+        "X": 7,
+        "gob_type": "Point"
+      }
+    },
+    {
+      "type": "b.Point",
+      "value": {
+        "Name": "seven",
+        "gob_type": "Point"
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "type": "struct",
+  "value": {
+    "A": {
+      "X": 1,
+      "Y": 2,
+      "gob_type": "Pair"
+    },
+    "B": {
+      "X": 4,
+      "Y": 3,
+      "gob_type": "Pair"
+    },
+    "gob_type": "SamePair"
+  }
+}

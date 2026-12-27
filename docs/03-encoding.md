@@ -116,16 +116,18 @@ enc.Encode(new Dictionary<string, object?> { ["Name"] = "hello", ["Value"] = poi
     containerSchema);
 ```
 
-The registration is keyed by the schema's name, so it covers every struct of that
-name in an interface slot: a `GobObject`, or a `[GobStruct("Point")]` class, whose
-schema comes from the source generator or reflection. For each struct the encoder
+The registration is keyed by the schema's definition, its name and its fields in
+order, so it covers every struct with that definition in an interface slot: a
+`GobObject`, or a `[GobStruct("Point")]` class, whose schema comes from the source
+generator or reflection. Two schemas named `Point` with other fields, such as Go's
+`a.Point` and `b.Point`, register under two names. For each struct the encoder
 sends, in order:
 
 1. the `GoName` a decoded `GobObject` carries (see
    [Decoding](04-decoding.md#interface-values)), so a value read from Go goes back
    under the name it came with, `"*main.Point"` for `gob.Register(&Point{})`
    included;
-2. the name given to `Register` for the schema's name;
+2. the name given to `Register` for a schema with the same definition;
 3. the schema's own name, `"Point"`.
 
 Nothing is registered automatically, `[GobStruct]` classes included. Unregistered,

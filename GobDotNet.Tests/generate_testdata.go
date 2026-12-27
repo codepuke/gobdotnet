@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/you/pygob/samename/a"
+	"github.com/you/pygob/samename/b"
 )
 
 // --- Struct types used as test data ---
@@ -199,6 +201,38 @@ type SelfRef struct {
 	M SelfM
 	A SelfA
 	N int
+}
+
+// SamePair, SameName and Twins hold struct types of packages a and b that share
+// a bare name, which is all gob sends of it: a.Pair and b.Pair are both "Pair".
+// Pair has the same fields in another order, Point other fields, and Twin the
+// same fields, so a.Twin and b.Twin have one wire definition.
+type SamePair struct {
+	A a.Pair
+	B b.Pair
+}
+
+// SameName holds a.Point and b.Point.
+type SameName struct {
+	A a.Point
+	B b.Point
+}
+
+// Twins holds a.Twin and b.Twin, as fields and as a map's key and value.
+type Twins struct {
+	A a.Twin
+	B b.Twin
+	M map[a.Twin]b.Twin
+}
+
+// registerSameName registers the same-named types for interfaces under their
+// package-qualified names.
+func registerSameName() {
+	gob.RegisterName("a.Point", a.Point{})
+	gob.RegisterName("b.Point", b.Point{})
+	gob.RegisterName("a.Twin", a.Twin{})
+	gob.RegisterName("b.Twin", b.Twin{})
+	gob.Register(Box{})
 }
 
 // Celsius is a named type that is not a struct: in an interface it travels as
@@ -837,6 +871,34 @@ func main() {
 		},
 	})
 
+	// Struct types of two packages with one bare name (a.Pair and b.Pair are
+	// both "Pair" on the wire): fields in another order, other fields, a
+	// stream of one then the other, the two in interfaces, and two types with
+	// one definition (a.Twin, b.Twin), which Go sends under two type IDs.
+	genFresh(dir, "samename_pair", nil, M{"type": "struct",
+		"value": M{"gob_type": "SamePair", "A": M{"gob_type": "Pair", "X": 1, "Y": 2},
+			"B": M{"gob_type": "Pair", "Y": 3, "X": 4}}})
+	genFresh(dir, "samename_point", nil, M{"type": "struct",
+		"value": M{"gob_type": "SameName", "A": M{"gob_type": "Point", "X": 7},
+			"B": M{"gob_type": "Point", "Name": "seven"}}})
+	genFresh(dir, "samename_stream", nil, M{"type": "multi",
+		"value": []any{M{"gob_type": "Point", "X": 7}, M{"gob_type": "Point", "Name": "seven"}}})
+	genFresh(dir, "samename_iface", nil, M{"type": "multi",
+		"go_names": []string{"a.Point", "b.Point"},
+		"value": []any{
+			M{"type": "a.Point", "value": M{"gob_type": "Point", "X": 7}},
+			M{"type": "b.Point", "value": M{"gob_type": "Point", "Name": "seven"}},
+		}})
+	genFresh(dir, "samename_twins", nil, M{"type": "struct",
+		"value": M{"gob_type": "Twins", "A": M{"gob_type": "Twin", "X": 1},
+			"B": M{"gob_type": "Twin", "X": 2}, "M": M{"{3}": M{"gob_type": "Twin", "X": 4}}}})
+	genFresh(dir, "samename_twins_iface", nil, M{"type": "multi",
+		"go_names": []string{"a.Twin", "b.Twin"},
+		"value": []any{
+			M{"type": "a.Twin", "value": M{"gob_type": "Twin", "X": 5}},
+			M{"type": "b.Twin", "value": M{"gob_type": "Twin", "X": 6}},
+		}})
+
 	fmt.Println("Done generating test data.")
 }
 
@@ -931,6 +993,23 @@ func encodeFresh(name string, e *gob.Encoder) {
 		must(e.Encode(ValArray{B: 7}))
 	case "array_field":
 		must(e.Encode(ValArray{A: [3]int{1, 2, 3}, B: 7}))
+	case "samename_pair":
+		must(e.Encode(SamePair{A: a.Pair{X: 1, Y: 2}, B: b.Pair{Y: 3, X: 4}}))
+	case "samename_point":
+		must(e.Encode(SameName{A: a.Point{X: 7}, B: b.Point{Name: "seven"}}))
+	case "samename_stream":
+		must(e.Encode(a.Point{X: 7}))
+		must(e.Encode(b.Point{Name: "seven"}))
+	case "samename_iface":
+		registerSameName()
+		must(e.Encode(Box{Value: a.Point{X: 7}}))
+		must(e.Encode(Box{Value: b.Point{Name: "seven"}}))
+	case "samename_twins":
+		must(e.Encode(Twins{A: a.Twin{X: 1}, B: b.Twin{X: 2}, M: map[a.Twin]b.Twin{{X: 3}: {X: 4}}}))
+	case "samename_twins_iface":
+		registerSameName()
+		must(e.Encode(Box{Value: a.Twin{X: 5}}))
+		must(e.Encode(Box{Value: b.Twin{X: 6}}))
 	default:
 		log.Fatalf("fresh: unknown fixture %q", name)
 	}

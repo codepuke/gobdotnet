@@ -1,0 +1,14 @@
+{
+  "type": "struct",
+  "value": {
+    "A": {
+      "X": 7,
+      "gob_type": "Point"
+    },
+    "B": {
+      "Name": "seven",
+      "gob_type": "Point"
+    },
+    "gob_type": "SameName"
+  }
+}

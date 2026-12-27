@@ -751,6 +751,14 @@ public class GoVerifyTests
         { "interface_nested_3level", "interface_nested", false },
         { "interface_nested_collections", "interface_nested", false },
         { "map_nil_key", "map_nil_key", false },
+        // Struct types with one bare name (a.Pair, b.Pair) keep their own type IDs;
+        // two with one definition (a.Twin, b.Twin) may share one.
+        { "samename_pair", "samename_pair", false },
+        { "samename_point", "samename_point", false },
+        { "samename_stream", "samename_stream", false },
+        { "samename_iface", "interface_wrapped", false },
+        { "samename_twins", "samename_twins", false },
+        { "samename_twins_iface", "interface_wrapped", false },
     };
 
     [SkippableTheory]

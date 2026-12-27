@@ -31,6 +31,10 @@ collection types that contain themselves. Install it the same way, at tag
 - **`GobInterface` has value equality** by `GoName` and `Value` (not `Type`),
   and its constructor rejects `GobFieldType.Interface` as the type with
   `ArgumentException`.
+- **`GobEncoder.Register(goName, schema)` keys by the schema's definition**
+  (its name and its fields, in order), not its name alone: it applies to the
+  structs whose schemas have that definition, so a registration made with a
+  hand-built schema no longer covers a same-named class with other fields.
 - **`GobFieldType.SliceOf(Func<...>)` and friends take `Func<GobFieldType?>`**
   (new in this release; listed because the delegate type is part of the
   signature).
@@ -102,10 +106,21 @@ collection types that contain themselves. Install it the same way, at tag
 
 ### Fixes
 
+- **Struct schemas with one name and other fields kept one type ID**, so the
+  second one's fields went out against the first one's definition: Go's
+  `a.Pair{X, Y}` and `b.Pair{Y, X}` (both `Pair` on the wire) came back with
+  `X` and `Y` swapped, `a.Point{X int}` and `b.Point{Name string}` made Go
+  reject the stream, and two `[GobStruct("Pair")]` classes in two namespaces
+  did the same. Two schemas now share a type ID exactly when their definitions
+  are identical: the same name, the same field names in the same order, and
+  field types compared the same way. `GobEncoder.Register` keys by definition
+  too, so `Register("a.Point", a)` and `Register("b.Point", b)` both hold.
 - Two struct types Go sends unnamed (a struct first reached as a map key or
   value, or an array element) shared one type ID when re-encoded, and Go
   rejected the stream ("field numbers out of bounds"). Each unnamed schema now
-  has its own.
+  has its own, and two unnamed schemas with one definition share one, so a
+  `map[P]P` whose key and value schemas are two equal objects reaches Go as
+  one type.
 - An encode abandoned by an exception left type IDs reserved without their
   definitions, which a later encode on the same encoder could reference.
 - A `[GobStruct]` type that is not `partial` derived a new schema for every

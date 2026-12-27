@@ -5,9 +5,9 @@ namespace GobDotNet.Tests;
 /// <summary>
 /// Struct types with no name. Go sends a struct type it first reaches as a map key or
 /// value, or as an array element, with an empty name, so one decoded stream can hold
-/// several schemas named <c>""</c>. The encoder tells them apart by reference; before,
-/// it gave them all one type ID, and Go rejected the result ("field numbers out of
-/// bounds"). Named schemas are still identified by name.
+/// several schemas named <c>""</c>. The encoder tells them apart by definition (see
+/// <see cref="SchemaIdentityTests"/>); before, it gave them all one type ID, and Go
+/// rejected the result ("field numbers out of bounds").
 /// </summary>
 public class UnnamedSchemaTests
 {
@@ -100,10 +100,10 @@ public class UnnamedSchemaTests
     }
 
     [Fact]
-    public void NamedSchemas_AreStillIdentifiedByName()
+    public void NamedSchemas_WithOneDefinition_AreOneType()
     {
-        // Two schema objects with one name are one Go type: the second value refers to
-        // the type the first defined.
+        // Two schema objects with one definition are one Go type: the second value
+        // refers to the type the first defined.
         var p1 = new GobSchema("Point", ("X", GobFieldType.Int), ("Y", GobFieldType.Int));
         var p2 = new GobSchema("Point", ("X", GobFieldType.Int), ("Y", GobFieldType.Int));
 
