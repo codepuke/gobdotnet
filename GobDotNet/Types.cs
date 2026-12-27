@@ -645,6 +645,7 @@ internal static class GobFieldTypeHelper
     internal static IReadOnlyList<(string Name, PropertyInfo Property)> GobProperties(Type t)
     {
         var props = t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.GetIndexParameters().Length == 0) // an indexer is not a field
             .Where(p => p.GetCustomAttribute<GobFieldAttribute>()?.Ignore != true)
             .ToArray();
 

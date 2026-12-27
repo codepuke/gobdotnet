@@ -40,6 +40,10 @@ Field ordering on the wire **must** match the Go struct's source declaration ord
 Use `[GobField(Order = N)]` when your C# property order differs from Go's. If any
 property sets `Order`, all of them must, or the generator reports `GOB002`.
 
+The wire fields are the type's public instance properties, less those marked
+`[GobField(Ignore = true)]`. An indexer (`this[int i]`) is never a field: Go has
+nothing like it.
+
 ## An explicit `GobSchema`
 
 For plain dictionaries, `GobObject` re-encoding, or any case where a POCO is not

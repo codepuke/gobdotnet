@@ -159,6 +159,9 @@ collection types that contain themselves. Install it the same way, at tag
   struct type Go sent unnamed) was written with an empty name, which is a nil
   interface, followed by its value: a corrupt stream. It now throws
   `GobEncodeException` pointing at `Register` and `GobInterface`.
+- An indexer was taken for a wire field: the reflection path threw
+  `TargetParameterCountException` encoding the type, and the generated code
+  of a `partial` type did not compile. Both paths now skip indexers.
 - **An `Encode` call that throws now writes nothing and changes nothing.** A
   value that failed inside an interface left the types whose definitions sat
   in the discarded interface buffer marked as sent, so every later value of

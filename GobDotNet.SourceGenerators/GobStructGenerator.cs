@@ -166,6 +166,7 @@ public sealed class GobStructGenerator : IIncrementalGenerator
             .OfType<IPropertySymbol>()
             .Where(p => p.DeclaredAccessibility == Accessibility.Public
                 && !p.IsStatic
+                && !p.IsIndexer // Go has nothing like an indexer
                 && !IsIgnored(p))
             .ToList();
 
