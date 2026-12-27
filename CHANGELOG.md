@@ -232,6 +232,13 @@ collection types that contain themselves. Install it the same way, at tag
   `GobDecodeException` ("Gob stream unusable after an earlier framing error:
   ...", the first error inside). Errors inside a well-framed message are not
   sticky.
+- **Hash flooding.** A decoded map used the default comparer, and .NET hashes
+  a `long` as its halves XORed, so 40,000 keys with equal halves (all hashing
+  to 0) took seconds to insert, quadratic in the input. Decoded maps, and the
+  typed dictionaries filled for a registered class, now hash integer, float,
+  complex, time, UUID and `GobInterface` keys with `System.HashCode`'s
+  per-process seed, keeping each type's own equality, so lookups behave as
+  before.
 - **An `Encode` call that throws now writes nothing and changes nothing.** A
   value that failed inside an interface left the types whose definitions sat
   in the discarded interface buffer marked as sent, so every later value of

@@ -537,7 +537,8 @@ public sealed class GobDecoder
     {
         ulong count = _buf.ReadUInt();
         CheckCount(count, "Map");
-        var dict = new Dictionary<object, object?>(Preallocation(count));
+        // Seeded hashing: the stream chooses the keys (see MapKeyComparer).
+        var dict = new Dictionary<object, object?>(Preallocation(count), MapKeyComparer.Instance);
         for (ulong i = 0; i < count; i++)
         {
             if (_buf.IsEmpty)
@@ -731,7 +732,7 @@ public sealed class GobDecoder
         {
             var value = (object?[])_zeros.Clone();
             foreach (int i in _slices) value[i] = new List<object?>();
-            foreach (int i in _maps) value[i] = new Dictionary<object, object?>();
+            foreach (int i in _maps) value[i] = new Dictionary<object, object?>(MapKeyComparer.Instance);
             return value;
         }
 

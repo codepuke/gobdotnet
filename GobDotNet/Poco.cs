@@ -441,13 +441,18 @@ internal static class Poco
         if (!target.IsGenericType) return false;
         var def = target.GetGenericTypeDefinition();
         var args = target.GetGenericArguments();
-        IDictionary dict;
+        // Seeded hashing for the key types a stream can make collide (see MapKeyComparer).
+        object? comparer = MapKeyComparers.For(args[0]);
+        Type concrete;
         if (def == typeof(Dictionary<,>))
-            dict = (IDictionary)Activator.CreateInstance(target)!;
+            concrete = target;
         else if (def == typeof(IDictionary<,>) || def == typeof(IReadOnlyDictionary<,>))
-            dict = (IDictionary)Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(args))!;
+            concrete = typeof(Dictionary<,>).MakeGenericType(args);
         else
             return false;
+        var dict = (IDictionary)(comparer is null
+            ? Activator.CreateInstance(concrete)!
+            : Activator.CreateInstance(concrete, comparer)!);
 
         foreach (var (key, value) in map)
         {

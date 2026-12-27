@@ -191,6 +191,14 @@ Struct and array keys decode to `GobObject` and `object?[]`, which compare by
 reference. No entries collapse, but finding one by value means iterating over the
 dictionary.
 
+A stream chooses its map keys, and .NET's default hash of a `long` XORs its two
+halves, so a stream of keys whose halves are equal would all hash alike and make
+filling the dictionary quadratic. Decoded maps (and the typed dictionaries the decoder
+fills for a registered class) hash their keys with `System.HashCode`'s per-process
+seed instead, mixing the whole value of integers, floats, complex numbers, times and
+UUIDs, and of a `GobInterface`'s value. Equality is each key type's own, so lookups
+work as they would with the default comparer.
+
 An absent map field decodes to an empty `Dictionary`, as an absent slice field decodes
 to an empty `List`: Go omits a nil map and sends an empty one, so a nil Go map comes
 back empty and writable, and re-encodes as an empty map.
@@ -269,6 +277,7 @@ reports a clean end.
 | Interface type name | 1,024 bytes, as in Go; the encoder refuses to write a longer one | none |
 | Type IDs | Go's `int32` range; a stream defines its own types from 64 up, as Go does | none |
 | Counts and lengths | Checked against the bytes present, never allocated ahead | none |
+| Map keys | Hashed with a per-process seed, so a stream cannot choose keys that collide | none |
 | Strings | Valid UTF-8 | `StringErrors` (see [Strings](#strings)) |
 
 `GobDecoder` takes every option as an init property, and `Gob.Decode` as a parameter.

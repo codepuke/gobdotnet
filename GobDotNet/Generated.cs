@@ -132,7 +132,7 @@ public static class GobGenerated
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(element);
         if (Unwrap(value) is not Dictionary<object, object?> map) throw new ConversionFailedException(null);
-        var dict = new Dictionary<TKey, TValue>(map.Count);
+        var dict = new Dictionary<TKey, TValue>(map.Count, MapKeyComparers.For<TKey>());
         foreach (var (k, v) in map)
         {
             TKey converted;
