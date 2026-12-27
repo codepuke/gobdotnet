@@ -108,6 +108,10 @@ collection types that contain themselves. Install it the same way, at tag
   has its own.
 - An encode abandoned by an exception left type IDs reserved without their
   definitions, which a later encode on the same encoder could reference.
+- A `[GobStruct]` type that is not `partial` derived a new schema for every
+  value, so a type with an empty Go name (`[GobStruct("")]`) sent a new type
+  definition, under a new type ID, with each one. `GobSchema.For` now derives
+  one schema per type and returns it every time.
 
 ### Project
 

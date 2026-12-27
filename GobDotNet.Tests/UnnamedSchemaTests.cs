@@ -68,6 +68,37 @@ public class UnnamedSchemaTests
         Assert.Equal(2L, Assert.IsType<GobObject>(again["b"])["K"]);
     }
 
+#pragma warning disable GOB001 // not partial on purpose: the reflection path
+    [GobStruct("")]
+    public class UnnamedPoco
+    {
+        public long X { get; set; }
+    }
+#pragma warning restore GOB001
+
+    [Fact]
+    public void ReflectionSchema_IsDerivedOncePerType()
+    {
+        Assert.Same(GobSchema.For<UnnamedPoco>(), GobSchema.For<UnnamedPoco>());
+    }
+
+    [Fact]
+    public void UnnamedReflectionClass_SendsOneDefinition_ForAThousandValues()
+    {
+        var stream = new MemoryStream();
+        var enc = new GobEncoder(stream);
+        enc.Encode(new UnnamedPoco { X = 1 });
+        long first = stream.Length;
+        for (int i = 2; i <= 1000; i++) enc.Encode(new UnnamedPoco { X = 1 });
+
+        // Each later value is a value message alone: the first one's length, less its definition.
+        long valueMessage = (stream.Length - first) / 999;
+        Assert.True(valueMessage < first / 2, $"{valueMessage} bytes per value after a first of {first}");
+        stream.Position = 0;
+        var dec = new GobDecoder(stream);
+        for (int i = 0; i < 1000; i++) Assert.Equal(1L, dec.Decode<GobObject>()["X"]);
+    }
+
     [Fact]
     public void NamedSchemas_AreStillIdentifiedByName()
     {

@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
@@ -156,8 +157,12 @@ public sealed class GobSchema
             return entry.Schema;
         if (!GobReflection.IsEnabled || GobReflection.OffForThisThread)
             throw GobReflection.EncodeDisabled(t, "describe");
-        return ByReflection(t);
+        return s_derived.TryGetValue(t, out var known) ? known : ByReflection(t);
     }
+
+    // Schemas derived by reflection, one per type, so every value of a type shares one
+    // schema object. Only complete schemas go in: a derivation that throws adds none.
+    private static readonly ConcurrentDictionary<Type, GobSchema> s_derived = new();
 
     [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
     [RequiresDynamicCode(GobReflection.RequiresDynamicCodeMessage)]
@@ -170,19 +175,25 @@ public sealed class GobSchema
             && t.GetProperty("__GobSchema", BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly)
                 ?.GetValue(null) is GobSchema generated)
             return generated;
-        return Derive(t, []);
+        var derived = new Dictionary<Type, GobSchema>();
+        var schema = Derive(t, derived);
+        foreach (var (type, done) in derived) s_derived.TryAdd(type, done);
+        // Another thread may have finished first: hand out the one schema kept.
+        return s_derived.GetValueOrDefault(t, schema);
     }
 
     /// <summary>
     /// Derives a schema, registering it in <paramref name="derived"/> before its fields
     /// are derived, so a property that leads back to a type still being derived refers
-    /// to that type's schema instead of recursing forever.
+    /// to that type's schema instead of recursing forever. A type derived before, by an
+    /// earlier call that finished, keeps its schema.
     /// </summary>
     [RequiresUnreferencedCode(GobReflection.RequiresUnreferencedCodeMessage)]
     [RequiresDynamicCode(GobReflection.RequiresDynamicCodeMessage)]
     internal static GobSchema Derive(Type t, Dictionary<Type, GobSchema> derived)
     {
         if (derived.TryGetValue(t, out var known)) return known;
+        if (s_derived.TryGetValue(t, out known)) return known;
 
         var attr = t.GetCustomAttribute<GobStructAttribute>()
             ?? throw new GobEncodeException($"Type {t.Name} is not decorated with [GobStruct].");
@@ -646,14 +657,15 @@ internal static class GobFieldTypeHelper
             .ToArray();
     }
 
-    internal static GobFieldType FromCSharpType(Type t) => FromCSharpType(t, []);
+    internal static GobFieldType FromCSharpType(Type t) => FromCSharpType(t, null);
 
     /// <summary>
     /// Maps a C# type to its gob field type. <paramref name="derived"/> holds the
     /// schemas of the <c>[GobStruct]</c> types already derived, or being derived, by
-    /// the enclosing <see cref="GobSchema.Derive"/>.
+    /// the enclosing <see cref="GobSchema.Derive"/>; null outside one, where a
+    /// <c>[GobStruct]</c> type's schema is <see cref="GobSchema.For(Type)"/>'s.
     /// </summary>
-    internal static GobFieldType FromCSharpType(Type t, Dictionary<Type, GobSchema> derived)
+    internal static GobFieldType FromCSharpType(Type t, Dictionary<Type, GobSchema>? derived)
     {
         if (t == typeof(bool)) return GobFieldType.Bool;
         if (t == typeof(long) || t == typeof(int) || t == typeof(short) || t == typeof(sbyte))
@@ -691,7 +703,7 @@ internal static class GobFieldTypeHelper
         {
             if (!GobReflection.IsEnabled || GobReflection.OffForThisThread)
                 throw GobReflection.EncodeDisabled(t, "describe");
-            return GobFieldType.StructOf(GobSchema.Derive(t, derived));
+            return GobFieldType.StructOf(derived is null ? GobSchema.For(t) : GobSchema.Derive(t, derived));
         }
 
         throw new GobEncodeException($"Unsupported type for gob encoding: {t.FullName}");
