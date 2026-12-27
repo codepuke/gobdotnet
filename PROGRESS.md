@@ -13,7 +13,7 @@ Working log for implementing gobdotnet. Claude Code reads this at the start of e
 
 ## Current state
 
-**Phase:** All 8 phases done, plus the cross-port decisions D1 to D10 (Session 12), the round-2 review items (Session 13), the round-3 rulings N1, N2, N4, N6, N7, N8, N9 and N10 (Session 14) and the round-4 rulings S1 to S14, T13 and D1 to D15 (Session 15), `Decode<T>` with no registration (Session 16), and the dependency updates (Session 17: xUnit v3, the generator on Roslyn 5.0.0, the Go harness's module path; not yet released). v0.2.0 is tagged and released (`8177c8f`, CI green); v0.2.1 is tagged (`284e4fd`). **894 tests passing, 1 skipped** (the AOT smoke publish, which runs with `GOBDOTNET_AOT_SMOKE=1` and passes), incl. 90 go_verify cross-validation tests. No new build warnings. CI: `.github/workflows/test.yml`.
+**Phase:** All 8 phases done, plus the cross-port decisions D1 to D10 (Session 12), the round-2 review items (Session 13), the round-3 rulings N1, N2, N4, N6, N7, N8, N9 and N10 (Session 14) and the round-4 rulings S1 to S14, T13 and D1 to D15 (Session 15), `Decode<T>` with no registration (Session 16), and the dependency updates (Session 17: xUnit v3, the generator on Roslyn 5.0.0, the Go harness's module path; released as v0.2.2). v0.2.0 is tagged and released (`8177c8f`, CI green); v0.2.1 is tagged (`284e4fd`); v0.2.2 carries Session 17. **894 tests passing, 1 skipped** (the AOT smoke publish, which runs with `GOBDOTNET_AOT_SMOKE=1` and passes), incl. 90 go_verify cross-validation tests. No new build warnings. CI: `.github/workflows/test.yml`.
 **Last session:** 2026-12-27
 **Branch:** main
 

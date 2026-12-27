@@ -19,7 +19,8 @@ Do not skip ahead of the current phase. Each phase depends on the previous one b
 Pure C# port of Go's `encoding/gob` binary serialization format. Sister library to `pygob` (Python). Full PRD lives in `PRD.md` — read it before making architectural decisions.
 
 - **Target:** .NET 10, no external runtime dependencies. Trim- and NativeAOT-safe (`IsAotCompatible`, no `UnconditionalSuppressMessage` over user types): the source generator emits each `partial` `[GobStruct]` type's schema, reader and factory, registered by a module initializer in `GobGenerated`; reflection over other `[GobStruct]` types sits behind the `GobDotNet.Reflection.IsEnabled` feature switch (`GobReflection`), off under NativeAOT, and throws when off.
-- **Test runner:** xUnit. `FsCheck.Xunit` for property tests. `Xunit.SkippableFact` for Go cross-validation.
+- **Test runner:** xUnit v3 (`xunit.v3.mtp-off`, so `dotnet test` runs through VSTest). `FsCheck.Xunit.v3` for property tests. xUnit v3's `Assert.SkipUnless` for Go cross-validation.
+- **The generator's Roslyn reference stays at 5.0.0** (`Microsoft.CodeAnalysis.CSharp` in `GobDotNet.SourceGenerators.csproj`): built against a newer one, the generator does not run on the .NET 10.0.1xx SDKs (CS9057). The test project may use the newest.
 - **Wire format version:** Go 1.22. New wire types (rare) go in minor versions.
 - **Performance target:** within 2× of Newtonsoft.Json. We do NOT compete with MessagePack-CSharp.
 

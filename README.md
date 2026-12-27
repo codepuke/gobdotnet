@@ -76,14 +76,14 @@ gobdotnet is not published to NuGet, and no package is planned for now. Add it t
 
 ```sh
 git submodule add https://github.com/codepuke/gobdotnet.git external/gobdotnet
-git -C external/gobdotnet checkout v0.2.1
+git -C external/gobdotnet checkout v0.2.2
 git add .gitmodules external/gobdotnet   # record the tag's commit, not main's
 ```
 
 or as a plain clone:
 
 ```sh
-git clone --branch v0.2.1 --depth 1 https://github.com/codepuke/gobdotnet.git external/gobdotnet
+git clone --branch v0.2.2 --depth 1 https://github.com/codepuke/gobdotnet.git external/gobdotnet
 ```
 
 Keep the checkout outside your project's folder, since the SDK compiles every `.cs` file under a project: here the repository holds `MyApp/MyApp.csproj` and `external/gobdotnet` side by side. Then reference the library, and the source generator as an analyzer, from `MyApp.csproj`:

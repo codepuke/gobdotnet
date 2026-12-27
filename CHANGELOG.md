@@ -4,6 +4,28 @@ All notable changes to gobdotnet are tracked here. The format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v0.2.2
+
+The source generator runs on every .NET 10 SDK. Install it the same way, at
+tag `v0.2.2`.
+
+### Fixes
+
+- **The generator is built against Roslyn 5.0.0**, the compiler of the first
+  .NET 10 SDK band (10.0.1xx). It was built against 5.3.0, so a 10.0.1xx SDK
+  reported CS9057 and skipped it: `partial` `[GobStruct]` types got no
+  generated schema, reader or factory and fell back to reflection, which
+  NativeAOT turns off.
+
+### Dependencies
+
+- Tests run on xUnit v3 (`xunit.v3.mtp-off` 4.0.4, so `dotnet test` still runs
+  through VSTest), FsCheck.Xunit.v3 3.6.1, Microsoft.NET.Test.Sdk 18.13.0,
+  xunit.runner.visualstudio 4.0.2 and coverlet.collector 10.1.1, and drive the
+  generator with Roslyn 5.13.0. Xunit.SkippableFact is gone: the Go
+  cross-validation tests skip with `Assert.SkipUnless`.
+- The Go test harness's module path is `github.com/codepuke/gobdotnet/tests`.
+
 ## v0.2.1
 
 `Decode<T>` into a type of your own needs no registration. Install it the same
