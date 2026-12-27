@@ -183,7 +183,7 @@ dec.RegisterCodec("Time", TimeCodec.Instance);
 
 A Go `string` may hold any bytes, and a .NET `string` cannot. By default a string that is not valid UTF-8 throws `GobDecodeException`, whose message names the `StringErrors` setting. `GobStringErrors.Replace` decodes it with U+FFFD in place of each invalid sequence instead, which is lossy: Go's `map[string]int{"\xff": 1, "\xfe": 2}` then decodes to a single entry.
 
-A registered class gets each field by Go field name (`[GobField(Name)]` honoured), converted to the property's type: integers to any integer type they fit, `double` to `float`, `time.Duration` nanoseconds to `TimeSpan`, slices to arrays and lists, maps to dictionaries, nested structs to the property's class. Fields the class lacks are skipped, as in Go. A value that cannot be converted throws `GobDecodeException` naming the property and both types.
+A registered class gets each field by Go field name (`[GobField(Name)]` honoured), converted to the property's type: integers to any integer type they fit, `double` to `float` when it fits (as in Go, a finite value past `float.MaxValue` is out of range; infinities, NaN and underflow are fine), `[]byte` to `byte[]` or a `List<byte>`, `time.Duration` nanoseconds to `TimeSpan`, slices to arrays and lists, maps to dictionaries, nested structs to the property's class. Fields the class lacks are skipped, as in Go. A value that cannot be converted throws `GobDecodeException` naming the property and both types.
 
 **Caller owns the stream.** `GobDecoder` does not implement `IDisposable`. `Decode()` throws `EndOfStreamException` when the stream is exhausted; `TryDecode` returns false instead.
 
@@ -296,7 +296,7 @@ GobFieldType.Bool
 GobFieldType.Int        // signed: long, int, short, sbyte
 GobFieldType.UInt       // unsigned: ulong, uint, ushort, byte
 GobFieldType.Float      // double, float
-GobFieldType.Bytes      // byte[]
+GobFieldType.Bytes      // byte[], List<byte>
 GobFieldType.String
 GobFieldType.Complex    // System.Numerics.Complex
 GobFieldType.Interface  // object?

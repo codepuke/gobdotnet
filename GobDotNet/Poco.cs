@@ -267,7 +267,14 @@ internal static class Poco
                 result = TimeSpan.FromTicks(nanoseconds / 100);
                 return true;
 
+            // As Go's decoder does for a float32: a finite value past float's range is
+            // out of it; an infinity, NaN, and underflow (to 0) are not.
             case double d when target == typeof(float):
+                if (double.IsFinite(d) && Math.Abs(d) > float.MaxValue)
+                {
+                    why = $"{d.ToString("R", CultureInfo.InvariantCulture)} is out of its range";
+                    return false;
+                }
                 result = (float)d;
                 return true;
 

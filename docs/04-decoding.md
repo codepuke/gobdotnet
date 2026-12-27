@@ -53,13 +53,16 @@ public class Point { public long X { get; set; } public int Y { get; set; } }
 Fields are matched to properties by Go field name, honouring `[GobField(Name = ...)]`.
 A field the class has no property for is skipped, as Go skips fields its struct
 lacks. Each value is converted to its property's type: integers to any integer type
-they fit, `double` to `float`, `time.Duration` nanoseconds to `TimeSpan`, slices to
-arrays and lists, maps to dictionaries, and a nested struct to the property's class.
+they fit, `double` to `float` when it fits, `[]byte` to `byte[]` or a new
+`List<byte>`, `time.Duration` nanoseconds to `TimeSpan`, slices to arrays and lists,
+maps to dictionaries, and a nested struct to the property's class. As Go's decoder
+does for a `float32`, a finite `double` beyond `float.MaxValue` is out of range for a
+`float`; an infinity, NaN, or a value too small for a `float` (which becomes 0) is not.
 A marshaled value that decoded as a `GobEncoded`, because Go sent it without a type
 name, goes through the one codec whose type is the property's (see
 [Codecs](05-codecs.md#values-go-sends-without-a-type-name)). A value that cannot be
 converted, such as a Go `string` for an `int` property, an integer too large for its
-property, or a `GobEncoded` for a `DateTimeOffset` property when no codec produces a
+property (or a `double` too large for a `float` one), or a `GobEncoded` for a `DateTimeOffset` property when no codec produces a
 `DateTimeOffset`, throws `GobDecodeException` naming the property and both types.
 
 The type is created with a public parameterless constructor, then its properties

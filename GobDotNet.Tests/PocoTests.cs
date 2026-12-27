@@ -240,3 +240,59 @@ public class PocoTests
         Assert.Equal((9.5, "a"), (back.Score, back.Label));
     }
 }
+
+/// <summary>
+/// A Go float64 into a <c>float</c> property: as Go's decoder does for a float32, a
+/// finite value beyond <see cref="float.MaxValue"/> is out of range, on both paths;
+/// infinities, NaN and values too small for a float (which become 0) are not.
+/// </summary>
+public partial class FloatRangeTests
+{
+    [GobStruct("F")]
+    public partial class FloatGenerated { public float V { get; set; } }
+
+#pragma warning disable GOB001 // not partial on purpose: the reflection path
+    [GobStruct("F")]
+    public class FloatReflected { public float V { get; set; } }
+#pragma warning restore GOB001
+
+    private static readonly GobSchema F = new("F", ("V", GobFieldType.Float));
+
+    private static float DecodeAs<T>(double v, Func<T, float> get)
+    {
+        var dec = new GobDecoder(new MemoryStream(Gob.Encode(new Dictionary<string, object?> { ["V"] = v }, F)));
+        dec.Register<T>("F");
+        return get(dec.Decode<T>());
+    }
+
+    [Theory]
+    [InlineData(1e300)]
+    [InlineData(-1e300)]
+    [InlineData(3.5e38)]
+    public void FiniteValueBeyondFloat_IsOutOfRange(double v)
+    {
+        var generated = Assert.Throws<GobDecodeException>(() => DecodeAs<FloatGenerated>(v, x => x.V));
+        var reflected = Assert.Throws<GobDecodeException>(() => DecodeAs<FloatReflected>(v, x => x.V));
+        Assert.Contains("out of its range", generated.Message);
+        Assert.Equal(generated.Message, reflected.Message.Replace("FloatReflected", "FloatGenerated"));
+    }
+
+    [Theory]
+    [InlineData(double.PositiveInfinity, float.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity, float.NegativeInfinity)]
+    [InlineData(3.4028234663852886e38, float.MaxValue)]
+    [InlineData(1e-50, 0f)]
+    [InlineData(1.5, 1.5f)]
+    public void OtherValues_Convert(double v, float expected)
+    {
+        Assert.Equal(expected, DecodeAs<FloatGenerated>(v, x => x.V));
+        Assert.Equal(expected, DecodeAs<FloatReflected>(v, x => x.V));
+    }
+
+    [Fact]
+    public void NaN_Converts()
+    {
+        Assert.True(float.IsNaN(DecodeAs<FloatGenerated>(double.NaN, x => x.V)));
+        Assert.True(float.IsNaN(DecodeAs<FloatReflected>(double.NaN, x => x.V)));
+    }
+}

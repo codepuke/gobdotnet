@@ -181,6 +181,10 @@ collection types that contain themselves. Install it the same way, at tag
 - An indexer was taken for a wire field: the reflection path threw
   `TargetParameterCountException` encoding the type, and the generated code
   of a `partial` type did not compile. Both paths now skip indexers.
+- A Go `float64` decoded into a `float` property turned `1e300` into Infinity
+  silently. A finite value past `float.MaxValue` is now a `GobDecodeException`
+  ("out of its range"), as Go's decoder refuses it for a `float32`, on both
+  paths; infinities, NaN and underflow still convert.
 - **An `Encode` call that throws now writes nothing and changes nothing.** A
   value that failed inside an interface left the types whose definitions sat
   in the discarded interface buffer marked as sent, so every later value of
