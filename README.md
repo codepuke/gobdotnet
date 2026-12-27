@@ -589,6 +589,8 @@ GobException : Exception
 
 `EndOfStreamException` (BCL) is thrown by `Decode()` at end of stream; `TryDecode` returns `false` instead. An exception from your own code while decoding (a registered class's constructor or setter, a codec) is a `GobDecodeException` naming the type and field with the original as `InnerException`, so it can never pass for the end of the stream. Only a stream that ends exactly between values is at its end: one cut anywhere else, including after a value's type definitions, throws `GobDecodeException`, as Go reports `io.ErrUnexpectedEOF`.
 
+A framing error (a message length prefix of more than 8 bytes, a length of 1 GiB or more, a stream that ends inside a length prefix or a message body) is fatal: every later `Decode` and `TryDecode` throws, never reporting a clean end. Any other decode error affects only its own value.
+
 Damaged or hostile input always throws `GobDecodeException`: forged counts and lengths, type IDs outside the `int` range or never defined, duplicate type definitions, and each of the [limits](docs/04-decoding.md#limits): messages of 1 GiB or more, more struct fields than the zero-value budget allows (1,048,576 plus 64 per byte of message body), and values nested more than 10,000 levels deep (fewer when the thread's stack runs short, since a `StackOverflowException` would end the process). Counts never drive an allocation on their own.
 
 `BigInteger` as a `[GobStruct]` property type throws `GobEncodeException` at schema derivation: fail loud, not silent truncation.

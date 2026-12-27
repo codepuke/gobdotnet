@@ -250,6 +250,15 @@ defined, a type defined twice, a field number past the end of the struct, or any
 the limits below. Counts never drive an allocation on their own, so a forged length
 costs no more memory than the message that carries it.
 
+Most errors are confined to the value they occur in: the stream is framed in
+messages, each with its length, so after a damaged value the next `Decode` reads the
+next message. Framing errors are fatal instead, since the decoder has lost its place
+in the stream: a message length prefix of more than 8 bytes, a length of 1 GiB or more,
+and a stream that ends inside a length prefix or a message body. After one, every
+`Decode` and `TryDecode` throws `GobDecodeException` ("Gob stream unusable after an
+earlier framing error: ..."), with the first error as its `InnerException`, and none
+reports a clean end.
+
 ## Limits
 
 | Limit | gobdotnet | Option |

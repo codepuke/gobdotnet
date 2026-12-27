@@ -64,6 +64,9 @@ public sealed class GobDecoder
     private readonly object _lock = new();
 
     private int _depth;
+    // A framing error: the decoder has lost its place in the stream, so every later
+    // call reports it (see ReceiveMessage).
+    private GobDecodeException? _framingError;
     // Elements the current value may still pre-allocate: one per byte of the messages it
     // has read. Every element takes at least one byte, so a genuine value never needs
     // more, and a forged count cannot allocate beyond the input, however deeply nested.
@@ -187,6 +190,8 @@ public sealed class GobDecoder
     {
         lock (_lock)
         {
+            if (_framingError is { } fatal)
+                throw new GobDecodeException($"Gob stream unusable after an earlier framing error: {fatal.Message}", fatal);
             // Like encoding/gob, drop whatever the previous value left in its last message.
             _buf.Clear();
             _depth = 0;
@@ -262,14 +267,28 @@ public sealed class GobDecoder
 
     /// <summary>
     /// Loads the next message into the buffer. Returns false at a clean end of stream,
-    /// before the message's length prefix.
+    /// before the message's length prefix. A framing error (a length prefix of more than
+    /// 8 bytes, a length at or past <see cref="MaxMessageLength"/>, or a stream that ends
+    /// inside a length prefix or a message body) leaves no way to find the next message,
+    /// so it is fatal: it is kept, and every later call throws it again, wrapped.
     /// </summary>
     private bool ReceiveMessage()
     {
-        if (!_reader.TryReadUInt(out ulong length)) return false;
-        if (length >= MaxMessageLength)
-            throw new GobDecodeException($"Gob message length {length} exceeds the {MaxMessageLength}-byte limit.");
-        _buf.Load(_reader.ReadMessageBody((int)length));
+        ulong length;
+        byte[] body;
+        try
+        {
+            if (!_reader.TryReadUInt(out length)) return false;
+            if (length >= MaxMessageLength)
+                throw new GobDecodeException($"Gob message length {length} exceeds the {MaxMessageLength}-byte limit.");
+            body = _reader.ReadMessageBody((int)length);
+        }
+        catch (GobDecodeException ex)
+        {
+            _framingError = ex;
+            throw;
+        }
+        _buf.Load(body);
         _allocBudget += (long)length;
         EarnZeroValueBudget((long)length);
         return true;

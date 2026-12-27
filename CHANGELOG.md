@@ -224,6 +224,14 @@ collection types that contain themselves. Install it the same way, at tag
 - An interface value whose concrete type is the interface type itself (ID 8)
   decoded to null without `WrapInterfaces` and threw with it; Go always
   refuses one. It is now a `GobDecodeException` either way.
+- **A framing error is fatal and sticky.** After a corrupt message length (a
+  prefix of more than 8 bytes, a length past the limit) or a stream cut inside
+  a length prefix or a body, the decoder read on from the wrong place, so
+  later calls decoded garbage, lost the last good value and then reported a
+  clean end. Every later `Decode` and `TryDecode` now throws
+  `GobDecodeException` ("Gob stream unusable after an earlier framing error:
+  ...", the first error inside). Errors inside a well-framed message are not
+  sticky.
 - **An `Encode` call that throws now writes nothing and changes nothing.** A
   value that failed inside an interface left the types whose definitions sat
   in the discarded interface buffer marked as sent, so every later value of

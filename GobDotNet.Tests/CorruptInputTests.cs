@@ -655,3 +655,58 @@ public class CorruptInputTests
         }
     }
 }
+
+/// <summary>
+/// A framing error (a length prefix of more than 8 bytes, a length at or past the
+/// message limit, or a stream that ends inside a length prefix or a message body) leaves
+/// the decoder no way to find the next message, so it is fatal and sticky: every later
+/// <c>Decode</c> or <c>TryDecode</c> throws, saying so, and none reports a clean end. An
+/// error inside a well-framed message is not: the next message decodes.
+/// </summary>
+public class FramingErrorTests
+{
+    private static byte[] GoodValue() => Gob.Encode(42L);
+
+    public static TheoryData<string, byte[]> BadFrames => new()
+    {
+        { "a 9-byte length prefix", [0xF7, 1, 2, 3, 4, 5, 6, 7, 8, 9] },
+        { "a length at the limit", [0xFC, 0x40, 0x00, 0x00, 0x00, 0x00] },
+        { "a stream ending inside a length prefix", [0xFE, 0x01] },
+        { "a stream ending inside a message body", [0x0A, 0x04, 0x00] },
+    };
+
+    [Theory]
+    [MemberData(nameof(BadFrames))]
+    public void FramingError_IsFatalAndSticky(string what, byte[] bad)
+    {
+        _ = what;
+        byte[] stream = [.. GoodValue(), .. bad, .. GoodValue()];
+        var dec = new GobDecoder(new MemoryStream(stream));
+
+        Assert.Equal(42L, dec.Decode());
+        var first = Assert.Throws<GobDecodeException>(() => dec.Decode());
+        for (int i = 0; i < 3; i++)
+        {
+            var again = Assert.Throws<GobDecodeException>(() => dec.TryDecode(out _));
+            Assert.StartsWith("Gob stream unusable after an earlier framing error: ", again.Message);
+            Assert.Contains(first.Message, again.Message);
+            Assert.Same(first, again.InnerException);
+            Assert.Throws<GobDecodeException>(() => dec.Decode());
+            Assert.Throws<GobDecodeException>(() => dec.TryDecode(out long _));
+        }
+    }
+
+    [Fact]
+    public void ErrorInsideAWellFramedMessage_IsNotSticky()
+    {
+        // A message whose type ID was never defined, between two good values.
+        byte[] stream = [.. GoodValue(), 0x02, 0xFF, 0x00 , .. GoodValue()];
+        var dec = new GobDecoder(new MemoryStream(stream));
+
+        Assert.Equal(42L, dec.Decode());
+        Assert.Throws<GobDecodeException>(() => dec.Decode());
+        Assert.True(dec.TryDecode(out object? third));
+        Assert.Equal(42L, third);
+        Assert.False(dec.TryDecode(out _));
+    }
+}
