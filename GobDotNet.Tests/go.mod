@@ -1,4 +1,4 @@
-module github.com/you/pygob
+module github.com/codepuke/gobdotnet/tests
 
 go 1.21
 

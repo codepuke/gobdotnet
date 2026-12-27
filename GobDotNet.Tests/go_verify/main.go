@@ -16,9 +16,9 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/codepuke/gobdotnet/tests/samename/a"
+	"github.com/codepuke/gobdotnet/tests/samename/b"
 	"github.com/google/uuid"
-	"github.com/you/pygob/samename/a"
-	"github.com/you/pygob/samename/b"
 )
 
 // --- Struct types (must match generate_testdata.go exactly) ---
