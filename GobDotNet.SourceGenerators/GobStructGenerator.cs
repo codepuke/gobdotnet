@@ -501,6 +501,8 @@ public sealed class GobStructGenerator : IIncrementalGenerator
                     : $"{x.Field.PropertyName} = __f.Has({x.Index}) ? {Get(x.Index)} : (__d ??= __Defaults()).{x.Field.PropertyName}")
                 .Concat(info.RequiredMembers.Select(name => $"{name} = default!"))
                 .ToList();
+            // From here the type's own code runs: its constructor, then its setters.
+            sb.AppendLine($"{indent}    __f.Constructing();");
             if (inits.Count == 0)
             {
                 sb.AppendLine($"{indent}    var __o = {creation};");

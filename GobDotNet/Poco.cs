@@ -42,6 +42,25 @@ internal static class Poco
         return FieldGetter(instance);
     }
 
+    /// <summary>
+    /// The error for an exception from a type's own code while decoding into it: its
+    /// constructor (<paramref name="property"/> null) or a property's setter. The
+    /// original is the inner exception (a reflection call's
+    /// <see cref="TargetInvocationException"/> unwrapped), so an
+    /// <see cref="EndOfStreamException"/> it throws can never pass for the end of the
+    /// stream. The generated path and the reflection path give the same message.
+    /// </summary>
+    internal static GobDecodeException UserCodeFailed(Type type, string? goStruct, string? property, string? goField, Exception ex)
+    {
+        var cause = ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
+        string into = goStruct is null ? Describe(type) : $"{Describe(type)}, from the Go struct {goStruct}";
+        string doing = property is null
+            ? "its constructor"
+            : $"the setter of {property} (the gob field \"{goField}\")";
+        return new GobDecodeException(
+            $"Decoding into {into}: {doing} threw {cause.GetType().Name}: {cause.Message}", cause);
+    }
+
     /// <summary>Creates and fills an instance (see <see cref="Populate"/>), or throws if the reflection path is off.</summary>
     internal static object Create(Type type, IEnumerable<KeyValuePair<string, object?>> fields,
         IReadOnlyCollection<IGobCodec> codecs)
@@ -132,12 +151,20 @@ internal static class Poco
         var decoded = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (name, value) in fields) decoded[name] = value;
 
+        string? goStruct = type.GetCustomAttribute<GobStructAttribute>()?.GoTypeName;
         object instance;
         HashSet<PropertyInfo>? viaConstructor = null;
         if (plan.Constructor is null)
         {
-            instance = Activator.CreateInstance(type)
-                ?? throw new GobDecodeException($"Cannot create an instance of {Describe(type)}.");
+            try
+            {
+                instance = Activator.CreateInstance(type)
+                    ?? throw new GobDecodeException($"Cannot create an instance of {Describe(type)}.");
+            }
+            catch (TargetInvocationException ex)
+            {
+                throw UserCodeFailed(type, goStruct, null, null, ex);
+            }
         }
         else
         {
@@ -151,7 +178,14 @@ internal static class Poco
                     ? Converted(type, property, goName, value, codecs)
                     : parameter.HasDefaultValue ? parameter.DefaultValue : null;
             }
-            instance = plan.Constructor.Invoke(arguments);
+            try
+            {
+                instance = plan.Constructor.Invoke(arguments);
+            }
+            catch (TargetInvocationException ex)
+            {
+                throw UserCodeFailed(type, goStruct, null, null, ex);
+            }
         }
 
         var props = PropertiesByGoName(type);
@@ -159,7 +193,15 @@ internal static class Poco
         {
             if (value is null || !props.TryGetValue(name, out var prop) || !GobFieldTypeHelper.Settable(prop, type)) continue;
             if (viaConstructor?.Contains(prop) == true) continue;
-            prop.SetValue(instance, Converted(type, prop, name, value, codecs));
+            var converted = Converted(type, prop, name, value, codecs);
+            try
+            {
+                prop.SetValue(instance, converted);
+            }
+            catch (TargetInvocationException ex)
+            {
+                throw UserCodeFailed(type, goStruct, prop.Name, name, ex);
+            }
         }
         return instance;
     }

@@ -201,6 +201,11 @@ public sealed class GobFieldValues
 {
     private readonly GeneratedEntry _entry;
     private readonly object?[] _values;
+    // Where the factory is, so an exception from the type's own code can say what it
+    // was doing: setting the field last read (-1 while constructing), unless a
+    // conversion, the library's own code, is under way.
+    private int _current = -1;
+    private bool _converting;
 
     internal GobFieldValues(GeneratedEntry entry, object?[] values, IReadOnlyCollection<IGobCodec> codecs)
     {
@@ -210,6 +215,24 @@ public sealed class GobFieldValues
     }
 
     internal IReadOnlyCollection<IGobCodec> Codecs { get; }
+
+    /// <summary>Marks the start of the type's construction, which runs the type's own code.</summary>
+    public void Constructing()
+    {
+        _current = -1;
+        _converting = false;
+    }
+
+    /// <summary>
+    /// The exception to throw for one the factory let out: one from the type's own code
+    /// (a constructor or a setter) becomes a <see cref="GobDecodeException"/> naming
+    /// what it was doing, with the original inside, so it can never pass for the end of
+    /// the stream; the library's own (a conversion's) is null, to go on as it is.
+    /// </summary>
+    internal GobDecodeException? FromUserCode(Exception ex) => _converting || ex is OutOfMemoryException
+        ? null
+        : Poco.UserCodeFailed(_entry.Type, _entry.Schema.Name,
+            _current < 0 ? null : _entry.PropertyNames[_current], _current < 0 ? null : _entry.GoNames[_current], ex);
 
     /// <summary>
     /// Whether the field was decoded and is not nil. A field the Go struct lacks, or a
@@ -227,9 +250,11 @@ public sealed class GobFieldValues
     {
         ArgumentNullException.ThrowIfNull(convert);
         object? value = _values[index];
+        _converting = true;
+        T converted;
         try
         {
-            return convert(value, this);
+            converted = convert(value, this);
         }
         catch (ConversionFailedException ex)
         {
@@ -238,6 +263,10 @@ public sealed class GobFieldValues
                 $"{Poco.Describe(typeof(T))}, from the gob field \"{_entry.GoNames[index]}\", which decoded as " +
                 $"{Poco.Describe(value?.GetType())}" + (ex.Why is null ? "." : $": {ex.Why}."));
         }
+        // What runs next is the setter for this field.
+        _converting = false;
+        _current = index;
+        return converted;
     }
 }
 
@@ -296,8 +325,17 @@ internal sealed class GeneratedEntry<T>(Func<GobSchema> schema, Func<T, int, obj
         return name => positions.TryGetValue(name, out int i) ? read(typed, i) : null;
     }
 
-    protected override object Create(GobFieldValues values) =>
-        create is null
-            ? throw new GobDecodeException($"Cannot decode into {Poco.Describe(typeof(T))}: {Poco.NotConstructible}")
-            : create(values)!;
+    protected override object Create(GobFieldValues values)
+    {
+        if (create is null)
+            throw new GobDecodeException($"Cannot decode into {Poco.Describe(typeof(T))}: {Poco.NotConstructible}");
+        try
+        {
+            return create(values)!;
+        }
+        catch (Exception ex) when (values.FromUserCode(ex) is { } wrapped)
+        {
+            throw wrapped;
+        }
+    }
 }

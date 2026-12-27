@@ -93,6 +93,13 @@ before the value) is malformed, and `Decode()` throws `GobDecodeException`, as G
 reports `io.ErrUnexpectedEOF`. `TryDecode` throws too: `false` always means a clean
 end.
 
+Nor can your own code end a stream. An exception thrown while decoding by a
+constructor or property setter of a class you registered, or by a codec, becomes a
+`GobDecodeException` naming the type and the field, with the original as its
+`InnerException`, on the generated path and the reflection one alike. So a setter that
+decodes a nested gob payload, and throws `EndOfStreamException` for an empty one,
+fails that value; the stream goes on with the next.
+
 :::examples end-of-stream
 
 ## Interface values

@@ -561,10 +561,12 @@ public sealed class GobDecoder
         {
             return codec.DecodeObject(data) ?? new GobEncoded(typeName, data, kind);
         }
-        catch (Exception ex) when (ex is not GobException and not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // The bytes come off the wire: a codec rejecting them is a decode error,
-            // whatever exception the codec chose to throw.
+            // whatever exception the codec chose to throw, one of the library's own
+            // included, so an EndOfStreamException from a codec that decodes a nested
+            // stream cannot pass for the end of this one.
             throw new GobDecodeException(
                 $"Codec for '{typeName}' could not decode {data.Length} bytes: {ex.Message}", ex);
         }

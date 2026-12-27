@@ -209,6 +209,14 @@ collection types that contain themselves. Install it the same way, at tag
   `TimeSpan.MaxValue` went out as -100 ns, and 300 years as a large negative
   number. The nanosecond count is now range-checked, and one past about ±292
   years throws `GobEncodeException` naming the `TimeSpan` and the range.
+- **An exception from your own code while decoding could end the stream
+  silently.** A generated factory ran constructors and setters unwrapped, so an
+  `EndOfStreamException` from a setter that decodes a nested payload made
+  `TryDecode` return false, losing that value and the rest; the reflection path
+  let `TargetInvocationException` out. Constructors, setters and codecs that
+  throw (any exception, the library's own included) now give a
+  `GobDecodeException` naming the type and the field, with the original as
+  `InnerException`, and the same message on both paths.
 - **An `Encode` call that throws now writes nothing and changes nothing.** A
   value that failed inside an interface left the types whose definitions sat
   in the discarded interface buffer marked as sent, so every later value of
