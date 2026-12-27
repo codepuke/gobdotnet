@@ -119,21 +119,32 @@ The paths are relative to the `.csproj`; adjust them if the checkout lives elsew
 One-shot helpers that create a fresh encoder/decoder per call. Inherently thread-safe.
 
 ```csharp
-// Encode a value to a byte array.
+// Encode a value to a byte array, as the Go type its C# type maps to (the value's own
+// type when T is object, an interface or an abstract class).
 byte[] Gob.Encode<T>(T value, IReadOnlyDictionary<string, IGobCodec>? codecs = null);
 
 // Encode a dictionary with an explicit schema.
 byte[] Gob.Encode(IDictionary<string, object?> value, GobSchema schema,
                   IReadOnlyDictionary<string, IGobCodec>? codecs = null);
 
+// Encode a value as a top-level value of the Go type a GobFieldType describes.
+byte[] Gob.Encode(object? value, GobFieldType type,
+                  IReadOnlyDictionary<string, IGobCodec>? codecs = null);
+
 // Decode the first value from a byte array.
 object? Gob.Decode(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs = null,
-                   GobStringErrors stringErrors = GobStringErrors.Strict);
+                   GobStringErrors stringErrors = GobStringErrors.Strict,
+                   long zeroValueBudget = GobDecoder.DefaultZeroValueBudget,
+                   bool wrapInterfaces = false);
 
 // Decode and cast to T. Throws InvalidCastException on type mismatch.
 T Gob.Decode<T>(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs = null,
-                GobStringErrors stringErrors = GobStringErrors.Strict);
+                GobStringErrors stringErrors = GobStringErrors.Strict,
+                long zeroValueBudget = GobDecoder.DefaultZeroValueBudget,
+                bool wrapInterfaces = false);
 ```
+
+`stringErrors`, `zeroValueBudget` and `wrapInterfaces` are the decoder's `StringErrors`, `ZeroValueBudget` and `WrapInterfaces`.
 
 ### GobEncoder
 
@@ -148,6 +159,8 @@ var enc = new GobEncoder(stream, DefaultCodecs.All);     // with time/UUID codec
 enc.Encode(new Point { X = 1, Y = 2 });                 // [GobStruct] POCO
 enc.Encode(dict, schema);                                // explicit schema
 enc.Encode(gobObject);                                   // re-encode a decoded GobObject
+enc.Encode(list, GobFieldType.SliceOf(GobFieldType.Int)); // a top-level value of a given Go type
+enc.Encode<object?>(null);                               // Go's top-level nil interface
 
 // Post-construction registration
 enc.Register("main.Point", schema);                      // the Go name a Point goes into an interface under
@@ -165,6 +178,8 @@ Stream-oriented, thread-safe decoder. Maintains a type registry across calls: ty
 var dec = new GobDecoder(stream);
 var dec = new GobDecoder(stream, DefaultCodecs.All);
 var dec = new GobDecoder(stream) { StringErrors = GobStringErrors.Replace };  // lossy strings
+var dec = new GobDecoder(stream) { ZeroValueBudget = 1024 };                  // struct field slots per byte
+var dec = new GobDecoder(stream) { WrapInterfaces = true };                   // keep interface values' Go names
 
 // Decoding
 object? value  = dec.Decode();               // returns GobObject, long, List<object?>, etc.
@@ -181,7 +196,7 @@ dec.Register<Point>("Point");                // map Go struct name → C# type
 dec.RegisterCodec("Time", TimeCodec.Instance);
 ```
 
-A Go `string` may hold any bytes, and a .NET `string` cannot. By default a string that is not valid UTF-8 throws `GobDecodeException`, whose message names the `StringErrors` setting. `GobStringErrors.Replace` decodes it with U+FFFD in place of each invalid sequence instead, which is lossy: Go's `map[string]int{"\xff": 1, "\xfe": 2}` then decodes to a single entry.
+A Go `string` may hold any bytes, and a .NET `string` cannot. By default a string that is not valid UTF-8 throws `GobDecodeException`, whose message names the `StringErrors` setting. `GobStringErrors.Replace` decodes it with U+FFFD in place of each invalid sequence instead, which is lossy: two strings Go keeps apart can become one, so Go's `map[string]int{"\xff": 1, "\xfe": 2}` then throws `GobDecodeException` rather than losing an entry.
 
 A registered class gets each field by Go field name (`[GobField(Name)]` honoured), converted to the property's type: integers to any integer type they fit, `double` to `float` when it fits (as in Go, a finite value past `float.MaxValue` is out of range; infinities, NaN and underflow are fine), `[]byte` to `byte[]` or a `List<byte>`, `time.Duration` nanoseconds to `TimeSpan`, slices to arrays and lists, maps to dictionaries, nested structs to the property's class. Fields the class lacks are skipped, as in Go. A value that cannot be converted throws `GobDecodeException` naming the property and both types.
 
@@ -309,7 +324,9 @@ GobFieldType.SliceOf(GobFieldType.Int)
 GobFieldType.MapOf(GobFieldType.String, GobFieldType.Int)
 GobFieldType.ArrayOf(GobFieldType.Int, length: 3)   // Go fixed-length array
 GobFieldType.StructOf(nestedSchema)
-GobFieldType.SliceOf(() => S)   // element type given later: a type that contains itself
+GobFieldType.SliceOf(() => S)                      // element type given later: type S []S
+GobFieldType.MapOf(GobFieldType.String, () => M)   // value type given later: type M map[string]M
+GobFieldType.ArrayOf(() => GobFieldType.SliceOf(A!), 2)   // type A [2][]A
 
 // Marshaler types
 GobFieldType.Marshaler("Time", "gob")     // Go time.Time (implements GobEncoder)

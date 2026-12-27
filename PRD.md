@@ -519,6 +519,7 @@ partial class Point : IGobStructGenerated
 
     private static Point __GobCreate(GobFieldValues __f)
     {
+        __f.Constructing();   // the type's own code runs from here: its errors are wrapped
         var __o = new Point();
         if (__f.Has(0)) __o.X = __f.Get<long>(0, GobGenerated.Value<long>);
         if (__f.Has(1)) __o.Y = __f.Get<long>(1, GobGenerated.Value<long>);

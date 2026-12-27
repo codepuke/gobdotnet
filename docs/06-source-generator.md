@@ -42,7 +42,7 @@ filled, and mutually recursive types cannot deadlock each other.
 
 A `[GobStruct]` type is not registered as an interface concrete type: in an
 interface slot it goes out under its schema's name unless the encoder has a
-`Register("main.Point", schema)` for it. See
+`Register("main.Point", schema)` for a schema with its definition. See
 [Encoding](03-encoding.md#interface-fields).
 
 ## Decoding into a generated type

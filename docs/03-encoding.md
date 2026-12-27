@@ -15,6 +15,8 @@ var enc = new GobEncoder(stream, DefaultCodecs.All);     // with time/UUID codec
 enc.Encode(new Point { X = 1, Y = 2 });   // [GobStruct] POCO
 enc.Encode(dict, schema);                 // explicit schema
 enc.Encode(gobObject);                    // re-encode a decoded GobObject
+enc.Encode(list, GobFieldType.SliceOf(GobFieldType.Int));  // a top-level value of a given Go type
+enc.Encode<object?>(null);                // Go's top-level nil interface
 
 enc.Register("main.Point", schema);       // the Go name a Point goes into an interface under
 enc.RegisterCodec("MyType", myCodec);     // custom marshaler codec

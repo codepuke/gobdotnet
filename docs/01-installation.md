@@ -88,8 +88,17 @@ directly when you need to write or read more than one value over a single stream
 byte[] Gob.Encode<T>(T value, IReadOnlyDictionary<string, IGobCodec>? codecs = null);
 byte[] Gob.Encode(IDictionary<string, object?> value, GobSchema schema,
                   IReadOnlyDictionary<string, IGobCodec>? codecs = null);
+byte[] Gob.Encode(object? value, GobFieldType type,
+                  IReadOnlyDictionary<string, IGobCodec>? codecs = null);
 object? Gob.Decode(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs = null,
-                   GobStringErrors stringErrors = GobStringErrors.Strict);
+                   GobStringErrors stringErrors = GobStringErrors.Strict,
+                   long zeroValueBudget = GobDecoder.DefaultZeroValueBudget,
+                   bool wrapInterfaces = false);
 T Gob.Decode<T>(byte[] data, IReadOnlyDictionary<string, IGobCodec>? codecs = null,
-                GobStringErrors stringErrors = GobStringErrors.Strict);
+                GobStringErrors stringErrors = GobStringErrors.Strict,
+                long zeroValueBudget = GobDecoder.DefaultZeroValueBudget,
+                bool wrapInterfaces = false);
 ```
+
+The last three parameters of `Gob.Decode` are `GobDecoder`'s `StringErrors`,
+`ZeroValueBudget` and `WrapInterfaces` (see [Decoding](04-decoding.md)).

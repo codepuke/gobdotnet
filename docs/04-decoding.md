@@ -13,6 +13,7 @@ var dec = new GobDecoder(stream);
 var dec = new GobDecoder(stream, DefaultCodecs.All);
 var dec = new GobDecoder(stream) { StringErrors = GobStringErrors.Replace };
 var dec = new GobDecoder(stream) { ZeroValueBudget = 1024 };
+var dec = new GobDecoder(stream) { WrapInterfaces = true };
 
 object? value = dec.Decode();               // GobObject, long, List<object?>, …
 Point point   = dec.Decode<Point>();        // casts; InvalidCastException on mismatch

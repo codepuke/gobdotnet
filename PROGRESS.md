@@ -265,7 +265,7 @@ _(empty — all phases complete)_
   - **Note: map keys of a user codec's `ValueType` keep that type's own hash** (`MapKeyComparer` seeds integers, floats, complexes, times, UUIDs and `GobInterface`s); a weak `GetHashCode` there is the type's own.
   - **Note: performance**, by stopwatch against `d89df6a` (best of three, not BenchmarkDotNet; `c123ba4`): a Point encode 0.86 to 1.02 us, a nested struct 13.1 to 13.7 us, a 1,000-element slice 32 to 21 us, a 1,000-entry map decode 28 to 35 us (the seeded hashing). Rerun the benchmark suite before a release that claims numbers.
   - **Fixed (`ac4e724`): regenerating the fixtures changed `map_nil_key.gob` about half the time.** Its entry-order check also matched the other order; found when the freshness check ran in this session.
-  - **Doc gap, not fixed:** the README's "Gob: Convenience Functions" block lists `Gob.Decode` without its `zeroValueBudget` and `wrapInterfaces` parameters, and no `Gob.Encode(value, type)`.
+  - **Fixed (docs): the API blocks in the README and docs/01, 03 and 04** lacked `Gob.Decode`'s `zeroValueBudget` and `wrapInterfaces`, `Gob.Encode(value, type)`, `GobEncoder.Encode(value, type)`, `Encode<object?>(null)` and the `ZeroValueBudget`/`WrapInterfaces` init options; the descriptor lists lacked the lazy `MapOf` and `ArrayOf`; the README still said a replaced-string map decodes to one entry (S12 made it an error); the PRD's generated factory sample lacked `__f.Constructing()`.
 
 ---
 

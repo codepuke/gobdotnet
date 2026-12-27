@@ -158,7 +158,9 @@ GobFieldType.SliceOf(GobFieldType.Int)
 GobFieldType.MapOf(GobFieldType.String, GobFieldType.Int)
 GobFieldType.ArrayOf(GobFieldType.Int, length: 3)   // Go fixed-length array
 GobFieldType.StructOf(nestedSchema)
-GobFieldType.SliceOf(() => S)   // element type given later: a type that contains itself
+GobFieldType.SliceOf(() => S)                      // element type given later: type S []S
+GobFieldType.MapOf(GobFieldType.String, () => M)   // value type given later: type M map[string]M
+GobFieldType.ArrayOf(() => GobFieldType.SliceOf(A!), 2)   // type A [2][]A
 
 // Marshaler types
 GobFieldType.Marshaler("Time", "gob")     // Go time.Time (implements GobEncoder)
