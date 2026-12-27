@@ -57,6 +57,17 @@ to `Guid`. It is compatible with `github.com/google/uuid`, `github.com/gofrs/uui
 and `github.com/satori/go.uuid` without per-package configuration: all three produce
 the same wire bytes, and gob transmits only the unqualified name `"UUID"`.
 
+## Absent marshaler fields
+
+Go omits a marshaler field both when its value is zero (`IsZero()`, as a zero
+`time.Time` is) and when it is a nil pointer, and the wire cannot tell the two apart.
+So an absent marshaler field decodes to null, with or without a codec: decoding a
+codec's zero value (0001-01-01 for a time) would misreport every nil `*time.Time`.
+Null re-encodes as an absent field, which Go reads back as it sent it. Declare such a
+property nullable (`DateTimeOffset?`) to tell absent from present. A zero time you set
+explicitly is sent, where Go would omit it: Go reads the zero time (into a `*time.Time`
+field, a pointer to it rather than nil).
+
 ## Values Go sends without a type name
 
 Codecs are found by the type name on the wire, and Go leaves that name out in many

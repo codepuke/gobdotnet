@@ -81,10 +81,10 @@ re-encodes to what Go sent.
 | `map[K]V` | `Dictionary<K, V>` | Decodes as `Dictionary<object, object?>`. A nil Go map (or nil `*map`) and an empty one both decode to an empty map, and re-encode as an empty map, so Go reads a non-nil map back. Set the field to null to send Go a nil map |
 | `struct` | `[GobStruct]` POCO or `GobObject` | POCO requires registration |
 | `interface{}` | `object?` | Concrete value embedded; structs become `GobObject`. With `WrapInterfaces`, every value is a `GobInterface` keeping its Go name |
-| `time.Time` | `DateTimeOffset` | Requires `DefaultCodecs.All` |
+| `time.Time` | `DateTimeOffset` | Requires `DefaultCodecs.All`. An absent field (Go's zero value or a nil pointer, which Go omits alike) decodes to null; null re-encodes as absent. An explicitly set zero time is sent, where Go would omit it: Go reads the zero time (into a `*time.Time` field, a pointer to it rather than nil) |
 | `uuid.UUID` | `Guid` | Requires `DefaultCodecs.All` |
 | `time.Duration` | `TimeSpan` via `GobFieldType.Duration` | 100 ns tick precision: nanoseconds decode truncated toward zero. A `TimeSpan` past Go's range (about ±292 years, so `TimeSpan.MaxValue` included) throws `GobEncodeException` |
-| `GobEncoder` / `BinaryMarshaler` / `TextMarshaler` | `GobEncoded` or a custom type | Register a codec for typed decoding |
+| `GobEncoder` / `BinaryMarshaler` / `TextMarshaler` | `GobEncoded` or a custom type | Register a codec for typed decoding. An absent field (a zero value or a nil pointer, which Go omits alike) decodes to null; null re-encodes as absent |
 
 ## Where to go next
 

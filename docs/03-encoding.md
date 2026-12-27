@@ -94,6 +94,16 @@ zero or not, so a struct or array field is absent only when Go had a nil pointer
 (`*Point`, `*[3]int`). It decodes to null, and null is omitted again when encoding, so
 Go reads the nil pointer back.
 
+Marshaler fields (a `time.Time`, a UUID, any `GobEncoder`, `BinaryMarshaler` or
+`TextMarshaler` type) are absent in two cases Go cannot tell apart on the wire: the
+value is its type's zero (`IsZero()`, as a zero `time.Time` is) or a nil pointer
+(`*time.Time`). Either decodes to null, with or without a codec, since a codec's zero
+(0001-01-01 for a time) would misreport every nil pointer, and null is omitted again
+when encoding, which Go reads back correctly. A field set explicitly to a zero time,
+`DateTimeOffset.MinValue` say, is sent where Go would omit it. Go reads the zero time,
+as if it had been omitted; only a `*time.Time` field differs, getting a pointer to the
+zero time rather than nil.
+
 Collections follow Go too. A slice field is omitted when it is null or empty, whatever
 `IEnumerable` holds it. A map field is omitted only when it is null: an empty map is
 sent with a count of 0, as Go sends one, because a Go receiver may write to an empty

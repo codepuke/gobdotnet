@@ -260,6 +260,14 @@ collection types that contain themselves. Install it the same way, at tag
   definition, under a new type ID, with each one. `GobSchema.For` now derives
   one schema per type and returns it every time.
 
+### Documentation
+
+- Absent marshaler fields: Go omits a zero `time.Time` (any zero marshaler
+  value) and a nil pointer alike, so either decodes to null, with or without a
+  codec, and null re-encodes as absent; the type-mapping tables, the zero-value
+  section and the codecs page now say so, and that an explicitly set zero time
+  is sent.
+
 ### Project
 
 - A GitHub Actions workflow runs gofmt, go vet, a fixture freshness check and
