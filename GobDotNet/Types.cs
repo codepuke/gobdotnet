@@ -258,6 +258,8 @@ public sealed class GobInterface : IEquatable<GobInterface>
         ArgumentNullException.ThrowIfNull(type);
         if (goName.Length == 0)
             throw new ArgumentException("An interface value's Go name cannot be empty: that is a nil interface.", nameof(goName));
+        if (InterfaceNames.TooLong(goName) is { } tooLong)
+            throw new ArgumentException(tooLong, nameof(goName));
         if (ReferenceEquals(type, GobFieldType.Interface))
             throw new ArgumentException(
                 "An interface value's concrete type cannot be an interface: give the type of the value it holds.",
@@ -349,6 +351,24 @@ public sealed class GobNil
 
     /// <summary>Returns <c>"nil"</c>, as Go prints a nil interface key.</summary>
     public override string ToString() => "nil";
+}
+
+/// <summary>The limit Go's decoder puts on an interface's concrete type name.</summary>
+internal static class InterfaceNames
+{
+    /// <summary>encoding/gob refuses a name longer than this many bytes of UTF-8 ("name too long").</summary>
+    public const int MaxBytes = 1024;
+
+    /// <summary>Why <paramref name="name"/> is too long for Go's decoder, or null when it is not.</summary>
+    public static string? TooLong(string name)
+    {
+        // Checked by UTF-16 length first: a name of at most 341 units is at most 1,023 bytes.
+        if (name.Length <= MaxBytes / 3) return null;
+        int bytes = System.Text.Encoding.UTF8.GetByteCount(name);
+        return bytes <= MaxBytes
+            ? null
+            : $"An interface type name of {bytes} bytes exceeds the {MaxBytes}-byte limit Go's decoder accepts.";
+    }
 }
 
 /// <summary>The marshaler kinds, as <see cref="GobEncoded.Kind"/> and <see cref="IGobCodec.MarshalerType"/> name them.</summary>

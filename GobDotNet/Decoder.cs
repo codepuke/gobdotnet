@@ -31,7 +31,7 @@ public sealed class GobDecoder
     public const long DefaultZeroValueBudget = 64;
 
     // encoding/gob caps an interface's concrete type name at 1024 bytes.
-    private const int MaxInterfaceNameLength = 1024;
+    private const int MaxInterfaceNameLength = InterfaceNames.MaxBytes;
 
     // encoding/gob's firstUserId: lower IDs are reserved for its bootstrap types.
     private const int FirstUserTypeId = 64;

@@ -217,6 +217,10 @@ collection types that contain themselves. Install it the same way, at tag
   throw (any exception, the library's own included) now give a
   `GobDecodeException` naming the type and the field, with the original as
   `InnerException`, and the same message on both paths.
+- The encoder wrote interface type names over 1,024 bytes, which Go's decoder
+  and gobdotnet's refuse ("name too long"). A longer name is now
+  `GobEncodeException` when written, and `ArgumentException` from the
+  `GobInterface` constructor and `Register`.
 - **An `Encode` call that throws now writes nothing and changes nothing.** A
   value that failed inside an interface left the types whose definitions sat
   in the discarded interface buffer marked as sent, so every later value of

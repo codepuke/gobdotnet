@@ -215,6 +215,8 @@ public sealed class GobEncoder
         ArgumentNullException.ThrowIfNull(schema);
         if (goName.Length == 0)
             throw new ArgumentException("An interface value's Go name cannot be empty: that is a nil interface.", nameof(goName));
+        if (InterfaceNames.TooLong(goName) is { } tooLong)
+            throw new ArgumentException(tooLong, nameof(goName));
         lock (_lock) _interfaceNames[Representative(schema)] = goName;
     }
 
@@ -720,6 +722,8 @@ public sealed class GobEncoder
                 "A struct whose schema has no name cannot go into an interface: Go finds an interface's concrete " +
                 "type by name, and an empty one is a nil interface. Name it with GobEncoder.Register(goName, schema), " +
                 $"or wrap the value in a {nameof(GobInterface)}, which names its type.");
+        if (InterfaceNames.TooLong(goName) is { } tooLong)
+            throw new GobEncodeException(tooLong);
         writer.WriteString(goName);
 
         var savedTarget = _defTarget;

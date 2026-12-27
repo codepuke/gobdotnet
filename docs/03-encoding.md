@@ -149,6 +149,11 @@ sends, in order:
 2. the name given to `Register` for a schema with the same definition;
 3. the schema's own name, `"Point"`.
 
+An interface's concrete type name may be at most 1,024 bytes of UTF-8, the most Go's
+decoder (and gobdotnet's) accepts: a longer one throws `ArgumentException` from the
+`GobInterface` constructor and `Register`, and `GobEncodeException` when a decoded
+value carries one.
+
 A struct whose schema has no name (a `[GobStruct("")]` class, or a struct type Go
 sent unnamed, as a map key or value) has none of these unless it is registered or
 carries a `GoName`, and an empty name on the wire is a nil interface, so it throws

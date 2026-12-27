@@ -185,3 +185,45 @@ public class GobInterfaceTests
         Assert.Throws<ArgumentNullException>(() => new GobInterface("int", null!, 1L));
     }
 }
+
+/// <summary>
+/// Go's decoder refuses an interface's concrete type name over 1,024 bytes of UTF-8,
+/// and so does gobdotnet's, so the encoder refuses to write one: from a
+/// <see cref="GobInterface"/>, a registered name, or a decoded value's
+/// <see cref="GobObject.GoName"/>. Exactly 1,024 bytes is fine.
+/// </summary>
+public class InterfaceNameLimitTests
+{
+    private static readonly GobSchema Leaf = new("Leaf", ("X", GobFieldType.Int));
+
+    [Fact]
+    public void NameOf1024Bytes_RoundTrips()
+    {
+        string name = new('n', 1024);
+        var back = Assert.IsType<GobObject>(Gob.Decode(Gob.Encode(new GobInterface(name, GobFieldType.StructOf(Leaf),
+            new GobObject("Leaf", Leaf, [new("X", 1L)])))));
+        Assert.Equal(name, back.GoName);
+        // Two-byte characters count by their UTF-8 bytes: 512 of them are 1,024 bytes.
+        Assert.Equal(1L, Gob.Decode(Gob.Encode(new GobInterface(new string('é', 512), GobFieldType.Int, 1L))));
+    }
+
+    [Fact]
+    public void LongerName_IsAnEncodeError_WhereverItComesFrom()
+    {
+        string name = new('n', 1025);
+        const string message = "interface type name of 1025 bytes exceeds the 1024-byte limit Go's decoder accepts";
+
+        var error = Assert.Throws<ArgumentException>(() => new GobInterface(name, GobFieldType.Int, 1L));
+        Assert.Contains(message, error.Message);
+        error = Assert.Throws<ArgumentException>(() => new GobEncoder(new MemoryStream()).Register(name, Leaf));
+        Assert.Contains(message, error.Message);
+        Assert.Throws<ArgumentException>(() => new GobInterface(new string('é', 513), GobFieldType.Int, 1L));
+
+        var carried = new GobObject("Leaf", Leaf, [new("X", 1L)]) { GoName = name };
+        var box = new GobSchema("Box", ("V", GobFieldType.Interface));
+        var encodeError = Assert.Throws<GobEncodeException>(() =>
+            Gob.Encode(new Dictionary<string, object?> { ["V"] = carried }, box));
+        Assert.Contains(message, encodeError.Message);
+        Assert.Contains("Box.V", encodeError.Message);
+    }
+}
