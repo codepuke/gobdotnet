@@ -209,6 +209,13 @@ type Twins struct {
 	M map[a.Twin]b.Twin
 }
 
+// HasMap has an empty map field and a nil one (must match generate_testdata.go).
+type HasMap struct {
+	M map[string]int
+	N map[string]int
+	X int
+}
+
 // PointMap's key and value are one Go type, which must reach the field through
 // one wire type ID: Go refuses a map whose key and value types are two IDs.
 type PointMap struct {
@@ -683,6 +690,15 @@ func run(testName string, data []byte) {
 			return
 		}
 		writeOK(tagged(reflect.ValueOf(v)))
+
+	// Reports whether each map is nil: Go sends an empty map, and omits a nil one.
+	case "has_map":
+		v, err := decode[HasMap](data)
+		if err != nil {
+			writeErr(err.Error())
+			return
+		}
+		writeOK(map[string]any{"M": v.M, "MNil": v.M == nil, "N": v.N, "NNil": v.N == nil, "X": v.X})
 
 	case "point_map":
 		v, err := decode[PointMap](data)

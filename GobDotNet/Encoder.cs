@@ -394,6 +394,9 @@ public sealed class GobEncoder
         {
             var (name, fieldType) = schema.Fields[i];
             object? value = getField(name);
+            // A lazy sequence is enumerated once, here, so whether it is empty is known.
+            if (fieldType is SliceType && value is IEnumerable sequence && value is not (ICollection or string))
+                value = sequence.Cast<object?>().ToList();
 
             if (IsZeroValue(fieldType, value)) continue;
 
@@ -896,8 +899,10 @@ public sealed class GobEncoder
             return false;
         }
         if (ft is MarshalerFieldType) return false; // marshaler values are never zero unless null
-        if (ft is SliceType)  return value is ICollection col && col.Count == 0;
-        if (ft is MapType)    return value is IDictionary d && d.Count == 0;
+        // As Go decides: a slice field is omitted when empty, and a map field only when
+        // nil, since a receiver may write to an empty map and would panic on a nil one.
+        if (ft is SliceType)  return value is ICollection { Count: 0 };
+        if (ft is MapType)    return false;
         if (ft is ArrayType)  return false; // Go sends an array field even when all its elements are zero
         if (ft is StructType) return false; // structs are never zero
         return false;

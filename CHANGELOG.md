@@ -12,6 +12,14 @@ collection types that contain themselves. Install it the same way, at tag
 
 ### Breaking changes
 
+- **An empty map field is sent**, with a count of 0, as Go sends one; only a
+  null map is omitted. v0.1.0 omitted empty maps, so Go read `map[string]int{}`
+  back as nil, and a Go receiver that wrote to it panicked. An absent map field
+  still decodes to an empty `Dictionary`, so a nil Go map comes back empty and
+  re-encodes as an empty map; set the field to null to send a nil map. Empty
+  slice fields are omitted whatever `IEnumerable` holds them (only an empty
+  `ICollection` was), and a lazy sequence is enumerated once.
+
 - **An absent array field decodes to `null`**, not an empty `object?[]`. Go
   omits an array field only when it is a nil pointer (`*[3]int`), and v0.1.0
   wrote the empty array back as a count of 0, which Go rejects ("length

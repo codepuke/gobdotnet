@@ -181,6 +181,10 @@ Struct and array keys decode to `GobObject` and `object?[]`, which compare by
 reference. No entries collapse, but finding one by value means iterating over the
 dictionary.
 
+An absent map field decodes to an empty `Dictionary`, as an absent slice field decodes
+to an empty `List`: Go omits a nil map and sends an empty one, so a nil Go map comes
+back empty and writable, and re-encodes as an empty map.
+
 A `Dictionary` cannot hold a `null` key, so a nil interface key, as in Go's
 `map[any]int{nil: 1, "a": 2}`, decodes to the key `GobNil.Value`, a singleton that
 prints as `nil`. The encoder writes `GobNil.Value` back as a nil interface:

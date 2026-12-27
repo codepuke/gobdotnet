@@ -1,0 +1,9 @@
+{
+  "type": "struct",
+  "value": {
+    "M": {},
+    "N": null,
+    "X": 1,
+    "gob_type": "HasMap"
+  }
+}

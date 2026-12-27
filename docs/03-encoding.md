@@ -82,6 +82,13 @@ zero or not, so a struct or array field is absent only when Go had a nil pointer
 (`*Point`, `*[3]int`). It decodes to null, and null is omitted again when encoding, so
 Go reads the nil pointer back.
 
+Collections follow Go too. A slice field is omitted when it is null or empty, whatever
+`IEnumerable` holds it. A map field is omitted only when it is null: an empty map is
+sent with a count of 0, as Go sends one, because a Go receiver may write to an empty
+map and would panic writing to a nil one. An absent map field decodes to an empty
+map, so a Go nil map comes back empty, and goes out again as an empty map; set the
+field to null to send Go a nil map.
+
 :::examples zero-fields-omitted
 
 ## Multiple values over one stream

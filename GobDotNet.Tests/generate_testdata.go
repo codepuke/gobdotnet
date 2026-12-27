@@ -225,6 +225,14 @@ type Twins struct {
 	M map[a.Twin]b.Twin
 }
 
+// HasMap has two map fields: Go sends an empty map, which a receiver may write
+// to, and omits a nil one.
+type HasMap struct {
+	M map[string]int
+	N map[string]int
+	X int
+}
+
 // registerSameName registers the same-named types for interfaces under their
 // package-qualified names.
 func registerSameName() {
@@ -871,6 +879,11 @@ func main() {
 		},
 	})
 
+	// An empty map field, which Go sends (count 0), beside a nil one, which it
+	// omits.
+	genFresh(dir, "map_empty_field", nil, M{"type": "struct",
+		"value": M{"gob_type": "HasMap", "M": M{}, "N": nil, "X": 1}})
+
 	// Struct types of two packages with one bare name (a.Pair and b.Pair are
 	// both "Pair" on the wire): fields in another order, other fields, a
 	// stream of one then the other, the two in interfaces, and two types with
@@ -993,6 +1006,8 @@ func encodeFresh(name string, e *gob.Encoder) {
 		must(e.Encode(ValArray{B: 7}))
 	case "array_field":
 		must(e.Encode(ValArray{A: [3]int{1, 2, 3}, B: 7}))
+	case "map_empty_field":
+		must(e.Encode(HasMap{M: map[string]int{}, X: 1}))
 	case "samename_pair":
 		must(e.Encode(SamePair{A: a.Pair{X: 1, Y: 2}, B: b.Pair{Y: 3, X: 4}}))
 	case "samename_point":
