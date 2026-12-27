@@ -159,9 +159,10 @@ public class WrapInterfacesTests
     public void ConcreteTypeThatIsAnInterface_IsADecodeError()
     {
         // A top-level interface value named "x" whose concrete type ID is 8, the
-        // interface type, holding a nil interface. Go never sends this.
+        // interface type, holding a nil interface. Go never sends this, and refuses it,
+        // with or without the option.
         byte[] bytes = [0x08, 0x10, 0x00, 0x01, (byte)'x', 0x10, 0x02, 0x00, 0x00];
-        Assert.Null(Gob.Decode(bytes));
+        Assert.Contains("\"x\"", Assert.Throws<GobDecodeException>(() => Gob.Decode(bytes)).Message);
         var ex = Assert.Throws<GobDecodeException>(() => Gob.Decode(bytes, wrapInterfaces: true));
         Assert.Contains("\"x\"", ex.Message);
     }
@@ -243,5 +244,25 @@ public class WrapInterfacesTests
         Assert.False(a.Equals(null));
         Assert.False(a.Equals(1L));
         Assert.Equal(new GobInterface("x", GobFieldType.String, null), new GobInterface("x", GobFieldType.String, null));
+    }
+}
+
+/// <summary>
+/// An interface value whose concrete type is the interface type itself (ID 8) has no
+/// value of its own: Go always refuses it ("type mismatch in decoder: want struct type
+/// main.X; got non-struct"), and so does gobdotnet, with or without WrapInterfaces.
+/// </summary>
+public class InterfaceOfInterfaceTests
+{
+    // A top-level interface value named "main.X" whose concrete type ID is 8.
+    private static readonly byte[] X1 = Convert.FromHexString("0D100006" + "6D61696E2E58" + "10020000");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ConcreteTypeId8_IsADecodeError(bool wrap)
+    {
+        var error = Assert.Throws<GobDecodeException>(() => Gob.Decode(X1, wrapInterfaces: wrap));
+        Assert.Contains("names the interface type as its concrete type", error.Message);
     }
 }

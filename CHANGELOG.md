@@ -221,6 +221,9 @@ collection types that contain themselves. Install it the same way, at tag
   and gobdotnet's refuse ("name too long"). A longer name is now
   `GobEncodeException` when written, and `ArgumentException` from the
   `GobInterface` constructor and `Register`.
+- An interface value whose concrete type is the interface type itself (ID 8)
+  decoded to null without `WrapInterfaces` and threw with it; Go always
+  refuses one. It is now a `GobDecodeException` either way.
 - **An `Encode` call that throws now writes nothing and changes nothing.** A
   value that failed inside an interface left the types whose definitions sat
   in the discarded interface buffer marked as sent, so every later value of

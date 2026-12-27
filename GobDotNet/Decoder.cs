@@ -473,13 +473,13 @@ public sealed class GobDecoder
 
         int concreteId = DecodeTypeSequence(isInterface: true);
         _buf.ReadUInt();
-        if (!WrapInterfaces) return DecodeValue(concreteId, goName);
-
-        // A GobInterface cannot hold an interface type, and Go never sends one as a
-        // concrete type: it has no value of its own.
+        // Go never sends the interface type as a concrete type, and refuses one: it has
+        // no value of its own, and every registered type is concrete.
         if (concreteId == BootstrapTypeIds.Interface)
             throw new GobDecodeException(
                 $"Interface value \"{goName}\" names the interface type as its concrete type.");
+        if (!WrapInterfaces) return DecodeValue(concreteId, goName);
+
         object? value = DecodeValue(concreteId, goName);
         return new GobInterface(goName, FieldTypeFor(concreteId), value);
     }
